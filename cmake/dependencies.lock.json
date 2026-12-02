@@ -1,0 +1,16 @@
+{
+  "json": {
+    "version": "3.12.0",
+    "filename": "json.hpp",
+    "url": "https://github.com/nlohmann/json/releases/download/v3.12.0/json.hpp",
+    "sha256": "aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63",
+    "license": "MIT"
+  },
+  "sdl": {
+    "version": "3.4.20",
+    "filename": "SDL3-3.4.20.tar.gz",
+    "url": "https://github.com/libsdl-org/SDL/releases/download/release-3.4.20/SDL3-3.4.20.tar.gz",
+    "sha256": "f3bb06f55bed9557227a700af2ea62e49497ebdf58037732a731a5fb3ef8581f",
+    "license": "Zlib"
+  }
+}

@@ -1,0 +1,3 @@
+add_library(StratumDiagnosticsContract INTERFACE)
+target_include_directories(StratumDiagnosticsContract INTERFACE "${CMAKE_CURRENT_LIST_DIR}/include")
+target_link_libraries(StratumDiagnosticsContract INTERFACE Stratum::ABI)

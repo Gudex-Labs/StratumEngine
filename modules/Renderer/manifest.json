@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "id": "stratum.renderer",
+  "version": "0.1.0",
+  "abi": 1,
+  "library": "StratumRenderer.dll",
+  "profiles": ["editor"],
+  "dependencies": [{"id":"stratum.platform.sdl","version":"0.1.0","required":true}],
+  "provides": [{"id":"stratum.renderer","version":1}]
+}

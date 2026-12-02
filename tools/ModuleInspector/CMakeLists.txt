@@ -1,0 +1,3 @@
+add_executable(StratumModuleInspector main.cpp)
+stratum_target(StratumModuleInspector)
+target_link_libraries(StratumModuleInspector PRIVATE Stratum::Core)

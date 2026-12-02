@@ -1,0 +1,6 @@
+{
+  "schema": 1,
+  "profile": "runtime",
+  "ticks": 120,
+  "log_level": "info"
+}

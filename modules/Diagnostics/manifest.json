@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "id": "stratum.diagnostics",
+  "version": "0.1.0",
+  "abi": 1,
+  "library": "StratumDiagnostics.dll",
+  "profiles": [
+    "editor",
+    "runtime",
+    "headless"
+  ],
+  "dependencies": [],
+  "provides": [
+    {
+      "id": "stratum.diagnostics",
+      "version": 1
+    }
+  ]
+}

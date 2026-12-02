@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "id": "stratum.platform.sdl",
+  "version": "0.1.0",
+  "abi": 1,
+  "library": "StratumPlatformSDL.dll",
+  "profiles": [
+    "editor"
+  ],
+  "dependencies": [],
+  "provides": [
+    {
+      "id": "stratum.platform.window",
+      "version": 1
+    },
+    {"id":"stratum.platform.opengl","version":1}
+  ]
+}

@@ -1,0 +1,3 @@
+add_library(StratumSampleCounter MODULE sample_counter.cpp)
+stratum_module(StratumSampleCounter manifest.json)
+target_link_libraries(StratumSampleCounter PRIVATE StratumDiagnosticsContract StratumCounterContract)

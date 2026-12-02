@@ -1,0 +1,4 @@
+add_library(StratumFoundationUI STATIC window.cpp renderer_window.cpp)
+stratum_target(StratumFoundationUI)
+target_include_directories(StratumFoundationUI PUBLIC include)
+target_link_libraries(StratumFoundationUI PUBLIC Stratum::Core PRIVATE StratumWindowContract StratumDemoContract)

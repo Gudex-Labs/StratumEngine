@@ -1,0 +1,3 @@
+add_library(StratumDiagnostics MODULE diagnostics.cpp)
+stratum_module(StratumDiagnostics manifest.json)
+target_link_libraries(StratumDiagnostics PRIVATE StratumDiagnosticsContract)

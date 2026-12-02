@@ -1,0 +1,3 @@
+add_library(StratumExtensionProbe MODULE probe.cpp)
+stratum_module(StratumExtensionProbe manifest.json)
+target_link_libraries(StratumExtensionProbe PRIVATE StratumProbeContract)

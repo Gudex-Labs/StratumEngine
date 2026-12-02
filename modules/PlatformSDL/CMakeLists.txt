@@ -1,0 +1,5 @@
+if(STRATUM_BUILD_EDITOR)
+    add_library(StratumPlatformSDL MODULE platform_sdl.cpp)
+    stratum_module(StratumPlatformSDL manifest.json)
+    target_link_libraries(StratumPlatformSDL PRIVATE SDL3::SDL3-static StratumWindowContract)
+endif()

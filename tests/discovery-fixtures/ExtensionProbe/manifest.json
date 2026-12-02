@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "id": "stratum.fixture.extension",
+  "version": "0.1.0",
+  "abi": 1,
+  "library": "StratumExtensionProbe.dll",
+  "profiles": ["headless"],
+  "dependencies": [],
+  "provides": [{"id": "stratum.extension.probe", "version": 1}]
+}

@@ -1,0 +1,227 @@
+#include "lab.hpp"
+#include "primitives.hpp"
+
+#include <algorithm>
+#include <array>
+#include <iostream>
+
+namespace lab {
+namespace {
+using demo::Vertex;
+using demo::Geometry;
+struct MeshBuffers { StratumRenderHandle mesh{},vertex{},index{}; };
+MeshBuffers upload(Renderer r,const Geometry& g,bool dynamic=false) {
+    MeshBuffers h;
+    const StratumBufferDesc vb{sizeof(vb),STRATUM_VERTEX_BUFFER,dynamic?1u:0u,
+                               g.vertices.size()*sizeof(Vertex),g.vertices.data()};
+    checked(r.api.buffer(r.context,&vb,&h.vertex),"GPU test VBO");
+    if(!g.indices.empty()){
+        const StratumBufferDesc ib{sizeof(ib),STRATUM_INDEX_BUFFER,0,g.indices.size()*4,g.indices.data()};
+        checked(r.api.buffer(r.context,&ib,&h.index),"GPU test EBO");
+    }
+    const StratumMeshDesc md{sizeof(md),STRATUM_TRIANGLES,static_cast<uint32_t>(g.vertices.size()),
+        static_cast<uint32_t>(g.indices.size()),sizeof(Vertex),offsetof(Vertex,position),
+        offsetof(Vertex,normal),offsetof(Vertex,uv),STRATUM_NO_ATTRIBUTE,h.vertex,h.index};
+    checked(r.api.mesh(r.context,&md,&h.mesh),"GPU test VAO");
+    return h;
+}
+void release(Renderer r,MeshBuffers m) {
+    checked(r.api.destroy(r.context,m.mesh),"Destroy test mesh");
+    checked(r.api.destroy(r.context,m.vertex),"Destroy test VBO");
+    if(m.index) checked(r.api.destroy(r.context,m.index),"Destroy test EBO");
+}
+StratumDraw draw(StratumRenderHandle mesh,const Mat4& matrix,Vec4 tint,
+                 uint32_t mode=STRATUM_UNLIT,StratumRenderHandle texture=0) {
+    StratumDraw d{sizeof(d),mode,mesh,texture,0,{}, {tint.x,tint.y,tint.z,tint.w},0,32};
+    std::copy_n(matrix.data(),16,d.model);
+    return d;
+}
+void submit(Renderer r,StratumRenderHandle target,std::span<const StratumDraw> draws,
+            uint64_t tag,const Mat4& vp=Mat4::Identity(),uint32_t w=0,uint32_t h=0) {
+    StratumRenderFrame f{sizeof(f),target,tag,{}, {0,0,5},{0,0,1},{0,0,0,1}};
+    std::copy_n(vp.data(),16,f.view_projection);
+    checked(r.api.begin(r.context,&f),"Begin GPU fixture");
+    for(const auto& item:draws) checked(r.api.draw(r.context,&item),"GPU fixture draw");
+    checked(r.api.end(r.context,w,h),"End GPU fixture");
+}
+using Pixel=std::array<int,4>;
+Pixel pixel(std::span<const uint8_t> data,uint32_t width,uint32_t x,uint32_t y) {
+    const auto i=(static_cast<size_t>(y)*width+x)*4;
+    require(i+4<=data.size(),"Pixel sample beyond image");
+    return {data[i],data[i+1],data[i+2],data[i+3]};
+}
+void expect(Pixel got,Pixel wanted,int tolerance,std::string_view label,int channels=4) {
+    for(int channel=0;channel<channels;++channel){
+        const auto i=static_cast<size_t>(channel);
+        if(std::abs(got[i]-wanted[i])>tolerance)
+            throw std::runtime_error(std::string(label)+" channel="+std::to_string(i)+
+                                     " expected="+std::to_string(wanted[i])+" actual="+std::to_string(got[i]));
+    }
+}
+int srgb(double linear) {
+    const double mapped=linear<=0.0031308?12.92*linear:1.055*std::pow(linear,1/2.4)-0.055;
+    return static_cast<int>(std::lround(mapped*255));
+}
+}
+
+void verify(Session& session,const fs::path& out) {
+    const auto r=session.renderer();
+    const auto graphics=session.window();
+    StratumDrawable drawable{};drawable.size=sizeof(drawable);
+    checked(graphics.api.drawable(graphics.context,&drawable),"QA drawable");
+    const auto dw=static_cast<uint32_t>(drawable.width),dh=static_cast<uint32_t>(drawable.height);
+    constexpr uint32_t width=160,height=128;
+    StratumRenderHandle target{};
+    checked(r.api.target(r.context,width,height,&target),"RGBA/depth target");
+    uint32_t w=width,h=height;
+    uint64_t tag=0;
+    const auto read=[&]{return pixels(r,target,w,h);};
+    const auto center=[&]{return pixel(read(),w,w/2,h/2);};
+    const auto bad=[&](StratumResult status,std::string_view name){require(status!=STRATUM_OK,name);};
+    try{
+        const Vec3 n{0.70710678f,0,0.70710678f};
+        Geometry tri{{{{-0.7f,-0.65f,0},n,{0,0}},{{0.7f,-0.65f,0},n,{1,0}},
+                     {{0,0.72f,0},n,{0.5f,1}}},{0,1,2}};
+        const auto mesh=upload(r,tri,true);
+        const auto identity=Mat4::Identity();
+        auto quarter=draw(mesh.mesh,identity,{0.25f,0.25f,0.25f,0.5f});
+        submit(r,target,std::span(&quarter,1),++tag,identity,dw,dh);
+        const auto gray=read();
+        expect(pixel(gray,w,w/2,h/2),{137,137,137,128},1,"linear .25 encoded once");
+        expect(pixel(gray,w,3,3),{0,0,0,255},1,"Triangle exterior");
+        expect(pixel(pixels(r,0,dw,dh),dw,dw/2,dh/2),{137,137,137,128},2,"Display gamma",3);
+        tga(out/"triangle.tga",gray,w,h);
+        std::cout<<"PASS triangle area, RGBA8/sRGB 0.25 -> 137 and default framebuffer\n";
+
+        const auto red=draw(mesh.mesh,Translation({0,0,-0.35f}),{1,0,0,1});
+        const auto green=draw(mesh.mesh,Translation({0,0,0.35f}),{0,1,0,1});
+        std::array occlusion{red,green};
+        submit(r,target,occlusion,++tag);
+        expect(center(),{255,0,0,255},1,"Depth with far last");
+        std::ranges::reverse(occlusion);
+        submit(r,target,occlusion,++tag);
+        expect(center(),{255,0,0,255},1,"Depth with near last");
+        std::swap(tri.indices[1],tri.indices[2]);
+        const auto back=upload(r,tri);
+        const auto reversed=draw(back.mesh,identity,{1,0,0,1});
+        submit(r,target,std::span(&reversed,1),++tag);
+        expect(center(),{0,0,0,255},1,"Back face culled");
+        const auto reflected=draw(mesh.mesh,Scale({-1,1,1}),{1,0,0,1});
+        submit(r,target,std::span(&reflected,1),++tag);
+        expect(center(),{255,0,0,255},1,"Mirrored front visible");
+        std::cout<<"PASS depth both orders, winding and mirror\n";
+
+        const auto wire=draw(mesh.mesh,identity,{1,1,1,1},STRATUM_WIREFRAME);
+        submit(r,target,std::span(&wire,1),++tag);
+        const auto wires=read();
+        expect(pixel(wires,w,w/2,h/2),{0,0,0,255},1,"Wire interior empty");
+        require(std::count(wires.begin(),wires.end(),255)>static_cast<ptrdiff_t>(w*h),"Wire edges visible");
+        const auto lit=draw(mesh.mesh,Scale({0.8f,1,0.2f}),{0.5f,0.5f,0.5f,1},STRATUM_LIT);
+        submit(r,target,std::span(&lit,1),++tag);
+        const auto luminance=srgb(0.5*(0.24+0.68*4/std::sqrt(17.0)));
+        expect(center(),{luminance,luminance,luminance,255},2,"Inverse transpose lighting");
+        StratumRenderFrame f{sizeof(f),target,++tag,{}, {0,0,2},{0,0,1},{0,0,0,1}};
+        std::copy_n(identity.data(),16,f.view_projection);
+        checked(r.api.begin(r.context,&f),"Begin invalid draw tests");
+        bad(r.api.begin(r.context,&f),"Nested frame");
+        const auto singular=draw(mesh.mesh,Scale({1,1,0}),{1,1,1,1},STRATUM_LIT);
+        require(r.api.draw(r.context,&singular)==STRATUM_INVALID,"Singular lit draw");
+        const auto wrong=draw(mesh.vertex,identity,{1,1,1,1});
+        require(r.api.draw(r.context,&wrong)==STRATUM_NOT_FOUND,"Wrong-kind handle");
+        checked(r.api.end(r.context,0,0),"End invalid draw tests");
+        bad(r.api.end(r.context,0,0),"End without Begin");
+        std::cout<<"PASS Lit/Unlit/Wireframe, normal inverse transpose and state transitions\n";
+
+        const auto scene_camera=*TryLookAtRH({},Forward,Up);
+        constexpr Viewport viewport{0,0,static_cast<float>(width),static_cast<float>(height)};
+        const auto perspective=*TryPerspectiveRH_NO(HalfPi<float>,1,10,1000);
+        const auto ortho=*TryOrthographicRH_NO(-50,50,-50,50,10,1000);
+        for(const Mat4 p:{perspective,ortho}){
+            const auto vp=p*scene_camera;
+            for(float x:{5.f,10.01f,50.f,999.f,1010.f}){
+                // Model-local +Z faces the eye. Scale in proportion to depth in perspective.
+                const float size=p==perspective?x*0.16f:9.0f;
+                const Vec3 where{x,p==perspective?-x*0.15f:-10.0f,0};
+                const auto tri_model=Translation(where)*FromLinear(Transpose(YUpBasis))*Scale({size,size,size});
+                const auto model=draw(mesh.mesh,tri_model,{0,1,0,1});
+                const auto projected=TryProject(where,vp,viewport);
+                submit(r,target,std::span(&model,1),++tag,vp);
+                const bool expected=x>=10&&x<=1000 && std::abs(where.y)<(p==perspective?x:50);
+                if(projected && projected->pixelDepth.x>=1 && projected->pixelDepth.x<w-1){
+                    const uint32_t px=static_cast<uint32_t>(projected->pixelDepth.x);
+                    expect(pixel(read(),w,px,h/2),expected?Pixel{0,255,0,255}:Pixel{0,0,0,255},2,
+                           p==perspective?"Projection perspective golden":"Projection ortho golden");
+                } else require(!expected,"Expected in-viewport projection sample");
+            }
+        }
+        std::cout<<"PASS CPU/GPU perspective and orthographic projection with near/far clipping\n";
+
+        Geometry quad;
+        demo::face(quad,{},Forward,Left,Up);
+        const auto tex_quad=upload(r,quad);
+        const std::array<uint8_t,24> asym{
+            137,0,0,32, 0,255,0,64, 9,9,9,9,
+            0,0,255,128, 255,255,255,255, 8,8,8,8};
+        StratumTextureDesc texture{sizeof(texture),2,2,12,STRATUM_SRGBA8,0,0,1,asym.size(),asym.data()};
+        StratumRenderHandle colored{};
+        checked(r.api.texture(r.context,&texture,&colored),"Upload padded asymmetric sRGBA8");
+        auto texdraw=draw(tex_quad.mesh,identity,{1,1,1,1},STRATUM_UNLIT,colored);
+        submit(r,target,std::span(&texdraw,1),++tag);
+        const auto quad_pixels=read();
+        expect(pixel(quad_pixels,w,w/4,h/4),{137,0,0,32},1,"Texture lower left");
+        expect(pixel(quad_pixels,w,3*w/4,h/4),{0,255,0,64},1,"Texture lower right");
+        expect(pixel(quad_pixels,w,w/4,3*h/4),{0,0,255,128},1,"Texture upper left");
+        expect(pixel(quad_pixels,w,3*w/4,3*h/4),{255,255,255,255},1,"Texture upper right");
+        texture.format=STRATUM_RGBA8;
+        StratumRenderHandle linear{};
+        checked(r.api.texture(r.context,&texture,&linear),"Upload linear RGBA8");
+        texdraw.texture=linear;
+        submit(r,target,std::span(&texdraw,1),++tag);
+        expect(pixel(read(),w,w/4,h/4),{srgb(137.0/255),0,0,32},1,"Linear texture color");
+        texture.stride=9;
+        StratumRenderHandle out_bad{};
+        require(r.api.texture(r.context,&texture,&out_bad)==STRATUM_INVALID && !out_bad,"Invalid texture stride");
+        std::cout<<"PASS texture origin, padded upload, mipmaps, linear and sRGB alpha\n";
+
+        bad(r.api.resize(r.context,target,UINT32_MAX,0),"Invalid FBO extent");
+        expect(pixel(read(),w,w/4,h/4),{srgb(137.0/255),0,0,32},1,"Old FBO preserved");
+        w=257;h=113;
+        checked(r.api.resize(r.context,target,w,h),"Resize FBO");
+        submit(r,target,std::span(&quarter,1),++tag);
+        expect(center(),{137,137,137,128},1,"Resized FBO payload");
+        uint8_t small{};
+        bad(r.api.read(r.context,target,&small,1),"Reject small readback");
+        bad(r.api.update(r.context,mesh.vertex,UINT64_MAX,&small,1),"Reject overflowed update");
+        checked(r.api.update(r.context,mesh.vertex,0,tri.vertices.data(),sizeof(Vertex)),
+                "Dynamic buffer bounded subdata");
+        bad(r.api.destroy(r.context,mesh.vertex),"Prevent destruction of referenced VBO");
+        release(r,mesh);release(r,back);release(r,tex_quad);
+        const auto reused=upload(r,tri);
+        require(reused.mesh!=mesh.mesh,"Generation changed on slot reuse");
+        require(r.api.destroy(r.context,mesh.mesh)==STRATUM_NOT_FOUND,"Reject stale handle / double deletion");
+        release(r,reused);
+        checked(r.api.destroy(r.context,colored),"Delete sRGBA8");
+        checked(r.api.destroy(r.context,linear),"Delete RGBA8");
+        checked(r.api.destroy(r.context,target),"Delete target");
+        target=0;
+        healthy(r);
+        const auto before=stats(r);
+        require(before.targets==0 && before.gl_errors==0,"No target and no GL errors after fixtures");
+        std::cout<<"PASS transactional FBO resize, resource range and generation checks\n";
+        StratumRenderHandle program{};
+        checked(r.api.program(r.context,"scene.vert","scene.frag",&program),"Explicit program creation");
+        checked(r.api.destroy(r.context,program),"Release program");
+        program=0;
+        bad(r.api.program(r.context,"../scene.vert","scene.frag",&program),"Reject shader traversal");
+        bad(r.api.program(r.context,"missing.vert","scene.frag",&program),"Reject missing shader");
+        bad(r.api.program(r.context,"qa-invalid.vert","scene.frag",&program),"Reject invalid GLSL");
+        require(!program && stats(r).programs==before.programs && stats(r).gl_errors==0,"No failed shader allocation");
+        std::cout<<"PASS actual GLSL compile log and rejected paths\nGPU SMOKE PASS\n";
+    } catch(...) {
+        if(target) {
+            try{tga(out/"gpu-failure.tga",read(),w,h);}catch(...){}
+        }
+        throw;
+    }
+}
+}

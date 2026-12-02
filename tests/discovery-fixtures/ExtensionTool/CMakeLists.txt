@@ -1,0 +1,3 @@
+add_executable(StratumExtensionTool tool.cpp)
+stratum_target(StratumExtensionTool)
+target_link_libraries(StratumExtensionTool PRIVATE Stratum::Core StratumProbeContract)

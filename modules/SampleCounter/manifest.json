@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "id": "stratum.sample.counter",
+  "version": "0.1.0",
+  "abi": 1,
+  "library": "StratumSampleCounter.dll",
+  "profiles": [
+    "editor",
+    "runtime",
+    "headless"
+  ],
+  "dependencies": [
+    {
+      "id": "stratum.diagnostics",
+      "version": "0.1.0",
+      "required": true
+    }
+  ],
+  "provides": [
+    {
+      "id": "stratum.counter",
+      "version": 1
+    }
+  ]
+}

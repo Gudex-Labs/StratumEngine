@@ -1,0 +1,235 @@
+#include "device.hpp"
+#include <stratum/core/module_sdk.hpp>
+
+#include <algorithm>
+#include <cstdio>
+#include <fstream>
+#include <string>
+
+namespace stratum::render {
+namespace {
+namespace fs=std::filesystem;
+fs::path asset_root() {
+    std::wstring text(32768,L'\0');
+    const auto length=GetModuleFileNameW(nullptr,text.data(),static_cast<DWORD>(text.size()));
+    if(!length || length>=text.size()) throw std::runtime_error("Cannot determine executable asset root");
+    text.resize(length);
+    return fs::canonical(fs::path(text).parent_path()/L"assets"/L"renderer");
+}
+std::string source(const fs::path& root,std::string_view name,std::string_view ext) {
+    if(name.size()<=ext.size() || name.size()>=96 || !name.ends_with(ext) ||
+       name.find("..")!=name.npos || !std::ranges::all_of(name,[](char c){
+           return (c>='a'&&c<='z')||(c>='0'&&c<='9')||c=='_'||c=='-'||c=='.';
+       })) throw std::invalid_argument("Expected shader filename within assets/renderer");
+    const auto path=root/std::string(name);
+    const auto attrs=GetFileAttributesW(path.c_str());
+    if(attrs==INVALID_FILE_ATTRIBUTES || (attrs&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)))
+        throw std::runtime_error("Missing or nonregular shader assets/renderer/"+std::string(name));
+    const auto n=fs::file_size(path);
+    if(!n || n>1024*1024) throw std::runtime_error("Invalid shader length: "+std::string(name));
+    std::ifstream file(path,std::ios::binary);
+    std::string text(static_cast<size_t>(n),'\0');
+    if(!file.read(text.data(),static_cast<std::streamsize>(n)))
+        throw std::runtime_error("Cannot read shader: "+std::string(name));
+    return text;
+}
+template<size_t N> void gpu_string(Dispatch& gl,GLenum id,char (&dest)[N]) {
+    const auto* ptr=reinterpret_cast<const char*>(gl.GetString(id));
+    if(!ptr||!*ptr) throw std::runtime_error("Missing OpenGL driver string");
+    strncpy_s(dest,N,ptr,_TRUNCATE);
+}
+}
+
+void Name::reset() noexcept {
+    if(!id) return;
+    switch(type){
+    case GL_BUFFER: gl->DeleteBuffers(1,&id); break;
+    case GL_VERTEX_ARRAY: gl->DeleteVertexArrays(1,&id); break;
+    case GL_TEXTURE: gl->DeleteTextures(1,&id); break;
+    case GL_FRAMEBUFFER: gl->DeleteFramebuffers(1,&id); break;
+    case GL_RENDERBUFFER: gl->DeleteRenderbuffers(1,&id); break;
+    case GL_SHADER: gl->DeleteShader(id); break;
+    case GL_PROGRAM: gl->DeleteProgram(id); break;
+    case GL_QUERY: gl->DeleteQueries(1,&id); break;
+    default: std::terminate();
+    }
+    id=0;
+}
+void APIENTRY Device::debug(GLenum,GLenum type,GLuint id,GLenum severity,GLsizei length,
+                           const GLchar* message,const void* user) noexcept {
+    auto& self=*static_cast<Device*>(const_cast<void*>(user));
+    if(severity==GL_DEBUG_SEVERITY_HIGH) ++self.high_;
+    if(severity==GL_DEBUG_SEVERITY_MEDIUM) {
+        ++self.medium_;
+        if(type==GL_DEBUG_TYPE_PERFORMANCE) ++self.medium_performance_;
+    }
+    if(severity==GL_DEBUG_SEVERITY_NOTIFICATION || self.messages_.fetch_add(1)>=64) return;
+    char line[768]{};
+    std::snprintf(line,sizeof(line),"GL debug id=%u type=0x%x severity=0x%x: %.*s",id,type,severity,
+                  std::clamp(static_cast<int>(length),0,600),message);
+    sdk::log(self.host_,severity==GL_DEBUG_SEVERITY_HIGH?STRATUM_ERROR:STRATUM_WARN,line);
+}
+bool Device::check(const char* context) noexcept {
+    GLenum error=gl_.GetError();
+    if(error==GL_NO_ERROR) return true;
+    for(int i=0;error!=GL_NO_ERROR&&i<16;++i,error=gl_.GetError()){
+        ++stats_.gl_errors;
+        char msg[200]{};
+        std::snprintf(msg,sizeof(msg),"%s: glGetError=0x%x",context,error);
+        sdk::log(host_,STRATUM_ERROR,msg);
+    }
+    return false;
+}
+void Device::label(const Name& n,const char* text) noexcept {
+    if(n.id) gl_.ObjectLabel(n.type,n.id,-1,text);
+}
+
+void Device::initialize(const StratumGlWindowFunctions& api,void* window,std::string_view fault) {
+    const auto entry=api.proc(window,"glGetIntegerv");
+    if(!entry) throw std::runtime_error("Missing OpenGL entry point glGetIntegerv");
+    PFNGLGETINTEGERVPROC get{};
+    static_assert(sizeof(get)==sizeof(entry));
+    std::memcpy(&get,&entry,sizeof(get));
+    GLint major{},minor{},profile{},flags{};
+    get(GL_MAJOR_VERSION,&major);get(GL_MINOR_VERSION,&minor);
+    get(GL_CONTEXT_PROFILE_MASK,&profile);get(GL_CONTEXT_FLAGS,&flags);
+    if(fault=="version") throw std::runtime_error("Injected unsupported version: OpenGL 4.5 Core required");
+    if(major<4||(major==4&&minor<5)||!(profile&GL_CONTEXT_CORE_PROFILE_BIT))
+        throw std::runtime_error("OpenGL 4.5 Core required, actual "+std::to_string(major)+"."+
+                                 std::to_string(minor)+" profile="+std::to_string(profile));
+    if(const auto missing=gl_.load(api,window,fault=="dispatch"))
+        throw std::runtime_error(std::string("Missing OpenGL entry point ")+missing);
+    const auto limit=[&](GLenum key)->uint32_t {
+        GLint n{};gl_.GetIntegerv(key,&n);return static_cast<uint32_t>(std::max(0,n));
+    };
+    info_.size=sizeof(info_);
+    info_.gl_major=static_cast<uint32_t>(major);info_.gl_minor=static_cast<uint32_t>(minor);
+    info_.profile_mask=static_cast<uint32_t>(profile);info_.flags=static_cast<uint32_t>(flags);
+    info_.max_texture=limit(GL_MAX_TEXTURE_SIZE);info_.max_attributes=limit(GL_MAX_VERTEX_ATTRIBS);
+    info_.max_samples=limit(GL_MAX_SAMPLES);info_.max_ubo_bindings=limit(GL_MAX_UNIFORM_BUFFER_BINDINGS);
+    info_.max_ubo_size=limit(GL_MAX_UNIFORM_BLOCK_SIZE);
+    GLint encoding{};
+    gl_.GetFramebufferAttachmentParameteriv(GL_DRAW_FRAMEBUFFER,GL_BACK_LEFT,
+                                             GL_FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING,&encoding);
+    info_.default_srgb=encoding==GL_SRGB?1u:0u;
+    gpu_string(gl_,GL_VENDOR,info_.vendor);gpu_string(gl_,GL_RENDERER,info_.renderer);
+    gpu_string(gl_,GL_VERSION,info_.version);gpu_string(gl_,GL_SHADING_LANGUAGE_VERSION,info_.glsl);
+    if(info_.max_texture<2048 || info_.max_attributes<4 || (encoding!=GL_SRGB&&encoding!=GL_LINEAR) ||
+       !check("Query OpenGL capabilities")) throw std::runtime_error("Insufficient OpenGL capabilities");
+    const auto line=std::string(info_.vendor)+" | "+info_.renderer+" | GL "+info_.version+" | GLSL "+info_.glsl+
+        " | profile="+std::to_string(profile)+" flags="+std::to_string(flags)+
+        " default="+(info_.default_srgb?"sRGB":"linear");
+    sdk::log(host_,STRATUM_INFO,line.c_str());
+    char caps[160]{};
+    std::snprintf(caps,sizeof(caps),"GL limits texture=%u attribs=%u samples=%u UBO bindings=%u bytes=%u",
+        info_.max_texture,info_.max_attributes,info_.max_samples,info_.max_ubo_bindings,info_.max_ubo_size);
+    sdk::log(host_,STRATUM_INFO,caps);
+
+    gl_.Enable(GL_DEBUG_OUTPUT);gl_.Enable(GL_DEBUG_OUTPUT_SYNCHRONOUS);
+    gl_.DebugMessageCallback(debug,this);
+    callback_=true;
+    assets_=asset_root();
+    material_=scene_program("scene.vert","scene.frag");
+    present_=link("present.vert","present.frag");
+    const auto sampler=gl_.GetUniformLocation(present_.id,"uImage");
+    const auto encode=gl_.GetUniformLocation(present_.id,"uEncode");
+    if(sampler<0||encode<0) throw std::runtime_error("Presentation shader uniform interface");
+    gl_.ProgramUniform1i(present_.id,sampler,0);
+    gl_.ProgramUniform1i(present_.id,encode,info_.default_srgb?0:1);
+    empty_vao_=Name(gl_,GL_VERTEX_ARRAY);
+    gl_.CreateVertexArrays(1,&empty_vao_.id);
+    label(empty_vao_,"Stratum fullscreen triangle");
+    for(auto& slot:timing_){
+        slot.query=Name(gl_,GL_QUERY);
+        gl_.CreateQueries(GL_TIME_ELAPSED,1,&slot.query.id);
+        if(!slot.query.id) throw std::runtime_error("Cannot allocate GPU timer query");
+        label(slot.query,"Stratum frame timer");
+    }
+    if(!empty_vao_.id || !check("Create renderer defaults")) throw std::runtime_error("Renderer resources");
+    if(fault=="init") throw std::runtime_error("Injected Renderer Initialize failure after GL allocations");
+    stats_.size=sizeof(stats_);
+    ready_=true;
+}
+void Device::shutdown() noexcept {
+    if(!callback_) {gl_={};return;}
+    finish_query();
+    reset_state();
+    active_=nullptr;
+    meshes_.clear();vertices_.clear();indices_.clear();targets_.clear();textures_.clear();programs_.clear();
+    material_.name.reset();present_.reset();empty_vao_.reset();
+    for(auto& slot:timing_) slot.query.reset();
+    check("Renderer teardown");
+    gl_.DebugMessageCallback(nullptr,nullptr);
+    gl_.Disable(GL_DEBUG_OUTPUT_SYNCHRONOUS);gl_.Disable(GL_DEBUG_OUTPUT);
+    const auto live=meshes_.count()+vertices_.count()+indices_.count()+targets_.count()+textures_.count()+
+        programs_.count()+(material_.name.id!=0)+(present_.id!=0)+(empty_vao_.id!=0)+
+        static_cast<uint32_t>(std::ranges::count_if(timing_,[](const auto& slot){return slot.query.id!=0;}));
+    char line[180]{};
+    std::snprintf(line,sizeof(line),"Renderer teardown live=%u callback=unregistered errors=%llu high=%llu medium=%llu medium_performance=%llu",live,
+        static_cast<unsigned long long>(stats_.gl_errors),static_cast<unsigned long long>(high_.load()),
+        static_cast<unsigned long long>(medium_.load()),static_cast<unsigned long long>(medium_performance_.load()));
+    sdk::log(host_,STRATUM_INFO,line);
+    ready_=callback_=false;
+    gl_={};
+}
+
+Name Device::compile(GLenum stage,const char* path) {
+    const bool vertex=stage==GL_VERTEX_SHADER;
+    const auto text=source(assets_,path,vertex?".vert":".frag");
+    Name shader(gl_,GL_SHADER);
+    shader.id=gl_.CreateShader(stage);
+    if(!shader.id) throw std::runtime_error("glCreateShader returned 0");
+    label(shader,path);
+    const char* input=text.data();
+    const auto length=static_cast<GLint>(text.size());
+    gl_.ShaderSource(shader.id,1,&input,&length);gl_.CompileShader(shader.id);
+    GLint status{},length_log{};
+    gl_.GetShaderiv(shader.id,GL_COMPILE_STATUS,&status);gl_.GetShaderiv(shader.id,GL_INFO_LOG_LENGTH,&length_log);
+    std::string log(static_cast<size_t>(std::max(length_log,1)),'\0');
+    GLsizei copied{};
+    if(length_log>1) gl_.GetShaderInfoLog(shader.id,length_log,&copied,log.data());
+    log.resize(static_cast<size_t>(copied));
+    const auto name=std::string(vertex?"vertex ":"fragment ")+path;
+    if(!status) throw std::runtime_error("GLSL compile "+name+": "+log);
+    if(!log.empty()) sdk::log(host_,STRATUM_WARN,("GLSL "+name+": "+log).c_str());
+    return shader;
+}
+Name Device::link(const char* vs,const char* fs_path) {
+    auto vertex=compile(GL_VERTEX_SHADER,vs);
+    auto fragment=compile(GL_FRAGMENT_SHADER,fs_path);
+    Name p(gl_,GL_PROGRAM);
+    p.id=gl_.CreateProgram();
+    if(!p.id) throw std::runtime_error("glCreateProgram returned 0");
+    gl_.AttachShader(p.id,vertex.id);gl_.AttachShader(p.id,fragment.id);gl_.LinkProgram(p.id);
+    GLint status{},length_log{};
+    gl_.GetProgramiv(p.id,GL_LINK_STATUS,&status);gl_.GetProgramiv(p.id,GL_INFO_LOG_LENGTH,&length_log);
+    std::string log(static_cast<size_t>(std::max(length_log,1)),'\0');
+    GLsizei copied{};
+    if(length_log>1) gl_.GetProgramInfoLog(p.id,length_log,&copied,log.data());
+    log.resize(static_cast<size_t>(copied));
+    gl_.DetachShader(p.id,vertex.id);gl_.DetachShader(p.id,fragment.id);
+    const auto name=std::string(vs)+" + "+fs_path;
+    if(!status) throw std::runtime_error("GLSL link "+name+": "+log);
+    if(!log.empty()) sdk::log(host_,STRATUM_WARN,("GLSL link "+name+": "+log).c_str());
+    label(p,vs);
+    return p;
+}
+Program Device::scene_program(const char* vs,const char* fs_path) {
+    Program p{link(vs,fs_path)};
+    constexpr std::array attrs{"aPosition","aNormal","aUv","aColor"};
+    for(GLint i=0;i<static_cast<GLint>(attrs.size());++i)
+        if(gl_.GetAttribLocation(p.name.id,attrs[static_cast<size_t>(i)])!=i)
+            throw std::runtime_error("Scene shader vertex attribute interface");
+    const auto uniform=[&](const char* name){
+        const auto location=gl_.GetUniformLocation(p.name.id,name);
+        if(location<0) throw std::runtime_error(std::string("Scene shader missing uniform ")+name);
+        return location;
+    };
+    p.vp=uniform("uViewProjection");p.model=uniform("uModel");p.normal=uniform("uNormal");
+    p.colored=uniform("uHasColor");p.texture=uniform("uTexture");p.textured=uniform("uTextured");
+    p.lit=uniform("uLit");p.tint=uniform("uTint");p.eye=uniform("uEye");p.light=uniform("uLight");
+    p.specular=uniform("uSpecular");p.shininess=uniform("uShininess");
+    gl_.ProgramUniform1i(p.name.id,p.texture,0);
+    return p;
+}
+}

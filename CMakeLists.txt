@@ -1,0 +1,27 @@
+cmake_minimum_required(VERSION 3.25)
+project(Stratum VERSION 0.1.0 LANGUAGES C CXX)
+
+if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR
+   NOT CMAKE_VS_PLATFORM_NAME STREQUAL "x64" OR NOT MSVC_TOOLSET_VERSION EQUAL 143)
+    message(FATAL_ERROR "Stratum Stage 01 requires Visual Studio 2022 v143, Windows x64")
+endif()
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/$<CONFIG>")
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+option(STRATUM_BUILD_EDITOR "Build the SDL window module and EditorHost" ON)
+include(CTest)
+include(cmake/StratumTargets.cmake)
+include(cmake/Dependencies.cmake)
+
+add_subdirectory(core)
+stratum_discover(modules module.cmake)
+stratum_prune_generated_manifests()
+stratum_discover(tools tool.cmake)
+add_subdirectory(apps/RuntimeHost)
+if(STRATUM_BUILD_EDITOR)
+    add_subdirectory(UI/Foundation)
+    add_subdirectory(apps/EditorHost)
+endif()
+if(BUILD_TESTING)
+    add_subdirectory(tests)
+endif()
+

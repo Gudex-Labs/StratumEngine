@@ -1,0 +1,9 @@
+# Third-party notices
+
+- SDL 3.4.20. Copyright (C) 1997–2026 Sam Lantinga. [Zlib](third_party/licenses/SDL3.txt).
+- yuv2rgb as included in SDL 3.4.20. Copyright (c) 2016 Adrien Descamps. [BSD-3-Clause](third_party/licenses/SDL3-yuv2rgb.txt).
+- JSON for Modern C++ 3.12.0. Copyright (c) 2013–2025 Niels Lohmann and contributors. [MIT](third_party/licenses/nlohmann-json.txt).
+- Khronos OpenGL Registry `glcorearb.h`. Copyright 2013–2026 The Khronos Group Inc. [MIT](third_party/licenses/Khronos-GL.txt).
+- Khronos EGL Registry `khrplatform.h`. Copyright (c) 2008–2018 The Khronos Group Inc. [Khronos permissive notice](third_party/licenses/Khronos-Platform.txt).
+
+SDL and JSON are pinned in [dependencies.lock.json](cmake/dependencies.lock.json). [Khronos pins and hashes](third_party/khronos/README.md) are verified by the Renderer build. SDL build options are set in [Dependencies.cmake](cmake/Dependencies.cmake). Upstream files retain their original bytes.

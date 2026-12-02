@@ -1,0 +1,3 @@
+# Registry pins are hashes of upstream file bytes.
+third_party/khronos/include/GL/glcorearb.h -text
+third_party/khronos/include/KHR/khrplatform.h -text
