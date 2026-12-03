@@ -1,0 +1,6 @@
+add_executable(StratumBrushTests brush_tests.cpp)
+stratum_target(StratumBrushTests)
+target_link_libraries(StratumBrushTests PRIVATE Stratum::Brush)
+foreach(test IN ITEMS primitives boolean topology editing)
+    add_test(NAME brush.${test} COMMAND StratumBrushTests "${test}")
+endforeach()

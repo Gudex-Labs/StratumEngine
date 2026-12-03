@@ -1,5 +1,7 @@
 # Third-party notices
 
+- Dear ImGui 1.91.9b-docking. Copyright (c) 2014–2025 Omar Cornut. [MIT](third_party/licenses/DearImGui.txt). Includes upstream stb notices in the pinned source. Editor only; [commit and blob pins](cmake/imgui.lock.json).
+
 - SDL 3.4.20. Copyright (C) 1997–2026 Sam Lantinga. [Zlib](third_party/licenses/SDL3.txt).
 - yuv2rgb as included in SDL 3.4.20. Copyright (c) 2016 Adrien Descamps. [BSD-3-Clause](third_party/licenses/SDL3-yuv2rgb.txt).
 - JSON for Modern C++ 3.12.0. Copyright (c) 2013–2025 Niels Lohmann and contributors. [MIT](third_party/licenses/nlohmann-json.txt).

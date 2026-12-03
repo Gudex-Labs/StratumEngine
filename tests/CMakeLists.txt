@@ -39,3 +39,9 @@ set_tests_properties(integration.discovery PROPERTIES TIMEOUT 240 RUN_SERIAL TRU
 
 add_subdirectory(math)
 add_subdirectory(render)
+
+if(STRATUM_BUILD_EDITOR)
+    add_subdirectory(editor)
+endif()
+add_subdirectory(world)
+add_subdirectory(brush)

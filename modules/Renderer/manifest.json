@@ -6,5 +6,5 @@
   "library": "StratumRenderer.dll",
   "profiles": ["editor"],
   "dependencies": [{"id":"stratum.platform.sdl","version":"0.1.0","required":true}],
-  "provides": [{"id":"stratum.renderer","version":1}]
+  "provides": [{"id":"stratum.renderer","version":1},{"id":"stratum.renderer.viewport_texture","version":1}]
 }

@@ -1,4 +1,5 @@
 #include "device.hpp"
+#include <stratum/viewport_texture.h>
 #include <stratum/core/module_sdk.hpp>
 
 namespace {
@@ -23,6 +24,8 @@ constexpr StratumRendererFunctions renderer{
     Call<&Device::program>::run,Call<&Device::target>::run,Call<&Device::resize>::run,Call<&Device::destroy>::run,
     Call<&Device::begin>::run,Call<&Device::draw>::run,Call<&Device::end>::run,Call<&Device::read>::run,
     Call<&Device::info>::run,Call<&Device::stats>::run,Call<&Device::gpu_time>::run};
+
+constexpr StratumViewportTextureFunctions viewport{Call<&Device::viewport_texture>::run};
 
 std::string_view fault(char (&buf)[32]) noexcept {
     const auto count=GetEnvironmentVariableA("STRATUM_RENDER_QA_FAULT",buf,sizeof(buf));
@@ -50,7 +53,10 @@ StratumResult init(void* ptr) noexcept {
         self.initialize(platform,s.context,fault(mode));
         const StratumService service{sizeof(service),1,&renderer,&self,sizeof(renderer)};
         StratumToken token{};
-        return host->register_service(host->context,STRATUM_RENDERER_ID,&service,&token);
+        const auto result=host->register_service(host->context,STRATUM_RENDERER_ID,&service,&token);
+        if(result!=STRATUM_OK) return result;
+        const StratumService ui{sizeof(ui),1,&viewport,&self,sizeof(viewport)};
+        return host->register_service(host->context,STRATUM_VIEWPORT_TEXTURE_ID,&ui,&token);
     });
 }
 StratumResult start(void* ptr) noexcept {

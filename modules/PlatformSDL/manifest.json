@@ -13,6 +13,7 @@
       "id": "stratum.platform.window",
       "version": 1
     },
-    {"id":"stratum.platform.opengl","version":1}
+    {"id":"stratum.platform.opengl","version":1},
+    {"id":"stratum.platform.editor_window","version":1}
   ]
 }

@@ -1,0 +1,8 @@
+if(TARGET StratumWorldModel)
+    add_executable(StratumWorldTests world_tests.cpp)
+    stratum_target(StratumWorldTests)
+    target_link_libraries(StratumWorldTests PRIVATE StratumWorldModel)
+    foreach(test IN ITEMS hierarchy components persistence transforms editing)
+        add_test(NAME world.${test} COMMAND StratumWorldTests "${test}")
+    endforeach()
+endif()

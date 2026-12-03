@@ -1,4 +1,6 @@
 #include <stratum/ui/renderer_window.hpp>
+#include <stratum/ui/editor_shell.hpp>
+#include <memory>
 #include <stratum/core/module_manager.hpp>
 #include <stratum/gl_window.h>
 #include <stratum/render_demo.h>
@@ -18,6 +20,7 @@ struct Options {
     std::optional<uint64_t> frames;
     uint32_t mode{STRATUM_LIT},ortho{};
     int32_t vsync{1};
+    bool render_test{};
 };
 Options parse(std::span<const std::string> args) {
     Options o;
@@ -48,7 +51,8 @@ Options parse(std::span<const std::string> args) {
             const auto input=value();
             if(input!="0"&&input!="1") throw std::invalid_argument("--vsync expects 0 or 1");
             o.vsync=input=="1"?1:0;
-        } else if(key=="--ortho"&&!o.ortho) o.ortho=1;
+        } else if(key=="--render-test"&&!o.render_test) o.render_test=true;
+        else if(key=="--ortho"&&!o.ortho) o.ortho=1;
         else core.push_back(key);
     }
     o.command=parse_command(core);
@@ -71,12 +75,13 @@ void checked(StratumResult status,const char* what) {
 struct View {
     Logger& log;
     uint32_t mode,ortho;
-    bool stop{};
+    bool stop{},editor_ui{};
     static StratumResult event(void* ctx,const StratumEvent* e) noexcept {
         auto& self=*static_cast<View*>(ctx);
         try{
             if(std::string_view(e->id)==STRATUM_KEY_EVENT_ID){
                 if(e->payload_size!=sizeof(StratumWindowKey)) return STRATUM_INVALID;
+                if(self.editor_ui) return STRATUM_OK;
                 const auto key=static_cast<const StratumWindowKey*>(e->payload)->key;
                 switch(key){
                 case '1':self.mode=STRATUM_LIT;break;
@@ -113,6 +118,7 @@ struct View {
 int render(Settings settings,const Options& opt) {
     Logger log(settings.log_dir,settings.log_level);
     View view{log,opt.mode,opt.ortho};
+    view.editor_ui=!opt.render_test;
     SteadyClock clock;
     ModuleManager modules(log,settings.workers,[&]{view.stop=true;},clock);
     try{
@@ -120,6 +126,9 @@ int render(Settings settings,const Options& opt) {
         auto graphics=get<StratumGlWindowFunctions>(modules,STRATUM_GL_WINDOW_ID);
         const auto window_events=modules.subscribe(STRATUM_WINDOW_EVENT_ID,1,sizeof(StratumWindowEvent),View::event,&view);
         const auto key_events=modules.subscribe(STRATUM_KEY_EVENT_ID,1,sizeof(StratumWindowKey),View::event,&view);
+        std::unique_ptr<EditorShell> shell;
+        if(view.editor_ui) shell=std::make_unique<EditorShell>(modules,log,settings.log_dir,
+            executable_directory()/L"assets"/L"renderer",user_directory()/L"editor-layout-v5.ini",!opt.frames);
         checked(graphics.api().show(graphics.context),"Show graphics window");
         int32_t actual{};
         const auto swap_mode=graphics.api().swap_interval(graphics.context,opt.vsync,&actual);
@@ -163,11 +172,15 @@ int render(Settings settings,const Options& opt) {
             const auto renderer=get<StratumRendererFunctions>(modules,STRATUM_RENDERER_ID);
             const auto demo=get<StratumRenderDemoFunctions>(modules,STRATUM_RENDER_DEMO_ID);
             StratumGpuTime gpu{};
-            while(renderer.api().gpu_time(renderer.context,&gpu)==STRATUM_OK){}
+            if(!shell) while(renderer.api().gpu_time(renderer.context,&gpu)==STRATUM_OK){}
             const auto w=static_cast<uint32_t>(d.width),h=static_cast<uint32_t>(d.height);
-            const StratumDemoFrame request{sizeof(request),w,h,w,h,view.mode,view.ortho,0,presented+1};
-            StratumRenderHandle frame{};
-            checked(demo.api().frame(demo.context,&request,&frame),"Draw deterministic scene");
+            if(shell){
+                if(shell->frame(w,h,d.scale,view.mode,view.ortho,presented+1)) view.stop=true;
+            }else{
+                const StratumDemoFrame request{sizeof(request),w,h,w,h,view.mode,view.ortho,0,presented+1};
+                StratumRenderHandle frame{};
+                checked(demo.api().frame(demo.context,&request,&frame),"Draw deterministic scene");
+            }
             checked(graphics.api().swap(graphics.context),"Present frame");
             ++presented;
             last_presented=clock.now();
@@ -183,6 +196,7 @@ int render(Settings settings,const Options& opt) {
             }
         }
         if(opt.frames && presented<*opt.frames) throw std::runtime_error("Window closed before requested --frames");
+        shell.reset(); // UI backends and GL resources must stop before Renderer/PlatformSDL.
         modules.unsubscribe(key_events);modules.unsubscribe(window_events);
         const auto renderer=get<StratumRendererFunctions>(modules,STRATUM_RENDERER_ID);
         StratumRenderStats stats{};stats.size=sizeof(stats);
@@ -207,11 +221,11 @@ int run_renderer_window(int argc,wchar_t** argv) {
         const auto options=parse(arguments(argc,argv));
         if(options.command.help){
             print_help("StratumEditor");
-            std::cout<<"  [--frames N] [--mode lit|unlit|wireframe] [--ortho] [--vsync 0|1]\n";
+            std::cout<<"  [--frames N] [--mode lit|unlit|wireframe] [--ortho] [--vsync 0|1] [--render-test]\n";
             return 0;
         }
         if(options.command.version){
-            std::cout<<"StratumEditor 0.1.0-renderer.1 ("<<build_config<<")\n";
+            std::cout<<"StratumEditor 0.1.0-editor.2-ui.4 ("<<build_config<<")\n";
             return 0;
         }
         auto settings=resolve_settings(Profile::editor,options.command,executable_directory(),user_directory());

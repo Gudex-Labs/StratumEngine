@@ -139,6 +139,26 @@ StratumResult Device::read(StratumRenderHandle h,uint8_t* bytes,uint64_t length)
     gl_.PixelStorei(GL_PACK_ALIGNMENT,align);gl_.PixelStorei(GL_PACK_ROW_LENGTH,row);
     return check("Read framebuffer")?STRATUM_OK:STRATUM_FAILED;
 }
+StratumResult Device::viewport_texture(StratumRenderHandle handle,uint32_t* out) {
+    if(active_) return STRATUM_WRONG_STATE;
+    if(!out) return STRATUM_INVALID;
+    auto* target=targets_.get(handle);
+    if(!target) return STRATUM_NOT_FOUND;
+    if(!target->ui_view.id){
+        Name view(gl_,GL_TEXTURE);
+        gl_.GenTextures(1,&view.id);
+        if(!view.id) return STRATUM_FAILED;
+        gl_.TextureView(view.id,GL_TEXTURE_2D,target->color.id,GL_RGBA8,0,1,0,1);
+        gl_.TextureParameteri(view.id,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+        gl_.TextureParameteri(view.id,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+        gl_.TextureParameteri(view.id,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+        gl_.TextureParameteri(view.id,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+        if(!check("Create editor display-encoded texture view")) return STRATUM_FAILED;
+        target->ui_view=std::move(view);
+    }
+    *out=target->ui_view.id;return STRATUM_OK;
+}
+
 StratumResult Device::info(StratumGpuInfo* out) {
     if(!out || out->size!=sizeof(*out)) return STRATUM_INVALID;
     *out=info_;

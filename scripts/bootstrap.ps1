@@ -31,3 +31,5 @@ foreach ($package in $packages) {
         if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary }
     }
 }
+
+if (-not $Headless) { & (Join-Path $PSScriptRoot 'bootstrap-editor-ui.ps1') }

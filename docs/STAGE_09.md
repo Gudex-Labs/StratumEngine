@@ -1,0 +1,9 @@
+# Stage 09 — Content Browser
+
+`StratumAssets` exposes `stratum.assets` v1. A canonical project binds one registry per bridge process. A schema-1 registry in Content stores project-qualified IDs and relative paths. Moves within the browser preserve IDs, copies allocate new IDs and removed assets remain detectable as missing. Primitive descriptors and registry records are validated. Engine built-ins and project Maps have separate source roots in the browser.
+
+The same Content Browser panel offers folders, breadcrumbs, navigation history, search, type/size sorting, list/grid modes, multiple selection, thumbnails, rename, copy, cut, paste and local Explorer reveal. Project asset removal uses an explicit dialog and moves entries to a project-local trash. File movement is confined to Content. The native layer validates components and checks reparse points and directory handles. Existing destination files are rejected. Engine content and level source entries are read-only from asset management; opening a level still runs the ordinary dirty-state guard.
+
+Native thumbnails use a reusable OpenGL framebuffer and RGBA readback. The bridge returns a BMP, and Electron limits requests to one in progress with a bounded 64-image cache. Procedural primitives can be created from Engine Content or imported from `.stratumprimitive` descriptors already in the project. Dragging into the viewport uses the native placement ray against the XY plane. Mesh components keep the asset ID and last verified primitive description for persistence. Files that the engine cannot load use generic icons and file operations.
+
+`native-assets.cjs` passed real GPU thumbnail generation, identity across move/rename, copy, removal and both junction and traversal rejection. `npm test` 40/40, typecheck and Vite build passed. See `out/stage09-qa` for logs.

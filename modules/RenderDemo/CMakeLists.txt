@@ -1,5 +1,5 @@
 if(STRATUM_BUILD_EDITOR)
     add_library(StratumRenderDemo MODULE src/demo.cpp)
     stratum_module(StratumRenderDemo manifest.json)
-    target_link_libraries(StratumRenderDemo PRIVATE Stratum::Math StratumDemoContract)
+    target_link_libraries(StratumRenderDemo PRIVATE Stratum::Math StratumDemoContract StratumWorldContract)
 endif()

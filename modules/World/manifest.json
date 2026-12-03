@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "id": "stratum.world",
+  "version": "0.1.0",
+  "abi": 1,
+  "library": "StratumWorld.dll",
+  "profiles": [
+    "editor"
+  ],
+  "dependencies": [],
+  "provides": [
+    {
+      "id": "stratum.world",
+      "version": 1
+    },
+    {
+      "version": 1,
+      "id": "stratum.world.brush"
+    }
+  ]
+}

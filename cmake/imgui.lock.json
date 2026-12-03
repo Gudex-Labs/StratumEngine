@@ -1,0 +1,23 @@
+{
+  "version": "1.91.9b-docking",
+  "commit": "4806a1924ff6181180bf5e4b8b79ab4394118875",
+  "license": "MIT",
+  "files": {
+    "LICENSE.txt": "00ae473abe62bf1c53b333613bd9e05aa72e2ca0",
+    "backends/imgui_impl_opengl3.cpp": "2ed1c541382c071a8d09b3a8d85b81b2fafc9924",
+    "backends/imgui_impl_opengl3.h": "d56213044861e7fc9b2e9d91f38c41951392bd58",
+    "backends/imgui_impl_opengl3_loader.h": "d6ffa5a2d427ca9bf2d512162c97cdbb931b8097",
+    "backends/imgui_impl_win32.cpp": "f5939e854217c2137e7c3d6ba5727aebfe176ecc",
+    "backends/imgui_impl_win32.h": "6584ff8fd69a23047ba5fd8559463175a0c37e86",
+    "imconfig.h": "a1e29e849bc8c6125a0c567fa6cb528a293025cb",
+    "imgui.cpp": "573efe2442ae52df35cbed0c40f1048a919c4356",
+    "imgui.h": "fcc1d5a0f178101c6af57e7a1b0f4120c1854e52",
+    "imgui_draw.cpp": "7c4eaa4b3ddd1320e3d8eb1b9e5723733ba3d24a",
+    "imgui_internal.h": "0f106d4349a08e6c770f6e74aaeb43f3e13b56d6",
+    "imgui_tables.cpp": "c98aea2d1cc7c6a2d64e8d27c70d6c724005f5ba",
+    "imgui_widgets.cpp": "45428e7c12e33112f9971240646dc918501ed313",
+    "imstb_rectpack.h": "f6917e7a6e56a03dcee169bf4e08c32611b761c9",
+    "imstb_textedit.h": "b7a761c85381993be0f4cd78539f277c06eb407e",
+    "imstb_truetype.h": "976f09cb92780b0d0db6fdfa3b2714df2567b320"
+  }
+}

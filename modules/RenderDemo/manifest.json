@@ -1,6 +1,44 @@
 {
-  "schema":1,"id":"stratum.render.demo","version":"0.1.0","abi":1,"library":"StratumRenderDemo.dll",
-  "profiles":["editor"],
-  "dependencies":[{"id":"stratum.renderer","version":"0.1.0","required":true}],
-  "provides":[{"id":"stratum.render.demo","version":1}]
+  "schema": 1,
+  "id": "stratum.render.demo",
+  "version": "0.1.0",
+  "abi": 1,
+  "library": "StratumRenderDemo.dll",
+  "profiles": [
+    "editor"
+  ],
+  "dependencies": [
+    {
+      "id": "stratum.renderer",
+      "version": "0.1.0",
+      "required": true
+    },
+    {
+      "version": "0.1.0",
+      "required": true,
+      "id": "stratum.world"
+    }
+  ],
+  "provides": [
+    {
+      "id": "stratum.render.demo",
+      "version": 1
+    },
+    {
+      "id": "stratum.render.demo.inspect",
+      "version": 1
+    },
+    {
+      "id": "stratum.render.demo.camera",
+      "version": 1
+    },
+    {
+      "id": "stratum.render.demo.viewport",
+      "version": 1
+    },
+    {
+      "version": 1,
+      "id": "stratum.render.demo.preview"
+    }
+  ]
 }

@@ -14,7 +14,7 @@ set(base "${TEST_ROOT}/${CFG}-${id}")
 set(source "${base}/src")
 set(build "${base}/build")
 file(MAKE_DIRECTORY "${source}")
-foreach(entry IN ITEMS CMakeLists.txt core cmake modules tools apps UI)
+foreach(entry IN ITEMS CMakeLists.txt core cmake modules tools apps)
     file(COPY "${SOURCE}/${entry}" DESTINATION "${source}")
 endforeach()
 file(GLOB_RECURSE protected LIST_DIRECTORIES FALSE RELATIVE "${source}"

@@ -28,7 +28,7 @@ struct Name {
 struct Buffer { Name name; uint64_t bytes{}; bool dynamic{}; uint32_t references{}; std::vector<uint32_t> indices; };
 struct Mesh { Name vao; StratumRenderHandle vertices{},indices{}; GLenum primitive{}; GLsizei count{}; bool color{}; };
 struct Texture { Name name; uint64_t bytes{}; };
-struct Target { Name frame,color,depth; uint32_t width{},height{}; };
+struct Target { Name frame,color,depth; uint32_t width{},height{}; Name ui_view; };
 struct Program {
     Name name;
     GLint vp{},model{},normal{},colored{},texture{},textured{},lit{},tint{},eye{},light{},specular{},shininess{};
@@ -57,6 +57,7 @@ public:
     StratumResult info(StratumGpuInfo*);
     StratumResult stats(StratumRenderStats*);
     StratumResult gpu_time(StratumGpuTime*);
+    StratumResult viewport_texture(StratumRenderHandle,uint32_t*);
 
 private:
     static void APIENTRY debug(GLenum,GLenum,GLuint,GLenum,GLsizei,const GLchar*,const void*) noexcept;

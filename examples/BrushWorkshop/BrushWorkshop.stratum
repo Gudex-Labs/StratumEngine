@@ -1,0 +1,10 @@
+{
+  "format": "StratumProject",
+  "schemaVersion": 1,
+  "engineVersion": "0.1.0",
+  "id": "4a76270d-816d-42c9-a8ac-260411e4a238",
+  "name": "Brush Workshop",
+  "description": "Two rooms, a corridor and a staircase constructed from editable native brushes.",
+  "createdAt": "2026-12-03T10:00:00.000Z",
+  "updatedAt": "2026-12-03T10:00:00.000Z"
+}

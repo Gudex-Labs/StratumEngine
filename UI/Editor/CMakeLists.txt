@@ -1,0 +1,35 @@
+# Only configured by the graphical editor build. No link into Core or Runtime.
+find_package(Git REQUIRED)
+set(lock_path "${PROJECT_SOURCE_DIR}/cmake/imgui.lock.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${lock_path}")
+file(READ "${lock_path}" lock)
+string(JSON commit GET "${lock}" commit)
+set(imgui "${STRATUM_DEP_CACHE}/imgui-${commit}")
+string(JSON count LENGTH "${lock}" files)
+math(EXPR last "${count}-1")
+foreach(i RANGE ${last})
+    string(JSON name MEMBER "${lock}" files ${i})
+    string(JSON expected GET "${lock}" files "${name}")
+    if(NOT EXISTS "${imgui}/${name}")
+        message(FATAL_ERROR "Missing Dear ImGui ${name}. Run scripts/bootstrap.ps1")
+    endif()
+    execute_process(COMMAND "${GIT_EXECUTABLE}" hash-object --no-filters -- "${imgui}/${name}"
+        RESULT_VARIABLE result OUTPUT_VARIABLE actual OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if(NOT result STREQUAL "0" OR NOT actual STREQUAL expected)
+        message(FATAL_ERROR "Dear ImGui integrity check failed: ${name}")
+    endif()
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${imgui}/${name}")
+endforeach()
+add_library(StratumDearImGui STATIC
+    "${imgui}/imgui.cpp" "${imgui}/imgui_draw.cpp" "${imgui}/imgui_tables.cpp"
+    "${imgui}/imgui_widgets.cpp" "${imgui}/backends/imgui_impl_win32.cpp"
+    "${imgui}/backends/imgui_impl_opengl3.cpp")
+stratum_target(StratumDearImGui)
+target_include_directories(StratumDearImGui SYSTEM PUBLIC "${imgui}" "${imgui}/backends")
+target_link_libraries(StratumDearImGui PRIVATE user32 gdi32 dwmapi imm32)
+add_library(StratumEditorUI STATIC src/editor_shell.cpp)
+stratum_target(StratumEditorUI)
+target_include_directories(StratumEditorUI PUBLIC include)
+target_include_directories(StratumEditorUI SYSTEM PRIVATE "${PROJECT_SOURCE_DIR}/third_party/khronos/include")
+target_link_libraries(StratumEditorUI PRIVATE Stratum::Core StratumWindowContract StratumDemoContract
+    StratumDearImGui comctl32 shell32)

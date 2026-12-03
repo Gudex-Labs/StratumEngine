@@ -13,15 +13,14 @@
 
 </div>
 
-![Stratum Editor rendering the Lit demo scene with two cubes, a textured sphere, and a world grid](docs/media/stratum-renderer.jpg)
+![Stratum Editor with an editable Brush Workshop wall, Outliner, Geometry Editing and native asset thumbnails](docs/media/brush-workshop.jpg)
 
 ## Overview
 
-Stratum Engine is a Windows x64 game engine built around a small Core and versioned native modules. The current milestone, **Graphics Renderer** (`0.1.0-renderer.1`), includes a runnable 3D demo with procedural meshes and textures, directional lighting, and perspective and orthographic cameras. The demo is the current editor entry point.
-
+Stratum Engine is a Windows x64 game engine built around a small Core and versioned native modules. The current milestone is **Stage 10 — Brushes and CSG**. The Electron workspace edits a native world with hierarchy, component properties, viewport picking, transform gizmos, asset management and editable Brush geometry. Level files retain brush operands and their editing history. The separate Brush Workshop project demonstrates native Boolean construction.
 ## Quick start
 
-Requires Windows 10/11 x64, Visual Studio 2022 or Build Tools with Desktop development with C++ (v143 and Windows SDK), CMake 3.25+, PowerShell, and a GPU driver supporting OpenGL 4.5 Core.
+Requires Windows 10/11 x64, Visual Studio 2022 or Build Tools with Desktop development with C++ (v143 and Windows SDK), CMake 3.25+, PowerShell, Node.js 22.13+ with npm, and a GPU driver supporting OpenGL 4.5 Core.
 
 ```powershell
 git clone https://github.com/Gudex-Labs/StratumEngine.git
@@ -29,16 +28,21 @@ cd StratumEngine
 .\scripts\bootstrap.ps1
 cmake --preset windows-msvc
 cmake --build --preset windows-release
-.\scripts\run-editor.ps1 -Configuration Release
+cd UI/Electron
+npm ci
+npm run build
+npm start
 ```
+
+Open `examples/BrushWorkshop/BrushWorkshop.stratum` from **Browse** or create a new blank project. Use **Editing Mode → Geometry Editing** to create brushes and work with their faces, edges and vertices.
 
 | Key | Action |
 | --- | --- |
-| `1` / `2` / `3` | Lit / Unlit / Wireframe |
-| `O` | Switch perspective and orthographic projection |
-| `R` | Reset the view |
-| `Esc` | Close the window |
-
+| `Q` / `W` / `E` / `R` | Select / Translate / Rotate / Scale |
+| Right mouse + mouse / WASD | Look / navigate |
+| `F` | Focus the selected entity |
+| `Ctrl+S` | Save the active level |
+| `Ctrl+Z` / `Ctrl+Y` | Undo / Redo |
 ### Headless runtime
 
 ```powershell
@@ -56,7 +60,10 @@ cmake --build out/windows-headless --config Release
 | [Math](modules/Math/) | Independent static library for geometry, transforms, projections, and SSE2 batch operations |
 | [PlatformSDL](modules/PlatformSDL/) | SDL window, input, OpenGL context, and presentation |
 | [Renderer](modules/Renderer/) | GPU resources, GLSL shaders, forward lighting, and sRGB color with an offscreen depth target |
-| [RenderDemo](modules/RenderDemo/) | Demo scene, cameras, and benchmark workloads |
+| [RenderDemo](modules/RenderDemo/) | Native viewport, World draw adapter, previews, and benchmark workloads |
+| [World](modules/World/) | Levels, entities, metadata, hierarchies and editing history |
+| [Assets](modules/Assets/) | Project-scoped registry and asset operations |
+| [Brush](modules/Brush/) | Procedural solids, editable geometry, tessellation and Boolean operations |
 | [Tools](tools/) | Manifest inspection, math benchmarks, and RenderLab GPU tests and benchmarks |
 
 Editor modules load in dependency order through manifests. The headless runtime builds without SDL and runs independently of the graphics stack.
@@ -84,6 +91,7 @@ ctest --preset windows-release -L gpu --output-on-failure
 - [Engine architecture](docs/ARCHITECTURE.md) and [module SDK](docs/MODULE_SDK.md)
 - [Math API](docs/MATH_API.md) and [coordinate conventions](docs/MATH_CONVENTIONS.md)
 - [Renderer architecture](docs/RENDERER_ARCHITECTURE.md), [SDK](docs/RENDERER_SDK.md), and [rendering conventions](docs/RENDER_CONVENTIONS.md)
+- [Editor and geometry milestones](docs/STAGES_06_10_QA.md) and [Brush Workshop](docs/STAGE_10.md)
 - [Dependencies](docs/DEPENDENCIES.md) and [changelog](CHANGELOG.md)
 
 ## License

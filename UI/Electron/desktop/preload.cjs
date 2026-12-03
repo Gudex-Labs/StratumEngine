@@ -1,0 +1,3 @@
+'use strict';
+const {contextBridge,ipcRenderer}=require('electron');
+contextBridge.exposeInMainWorld('stratum',Object.freeze({project:(action,arg)=>ipcRenderer.invoke('stratum:project',action,arg),level:(action,args)=>ipcRenderer.invoke('stratum:level',action,args),assets:(action,args)=>ipcRenderer.invoke('stratum:assets',action,args),connect:()=>ipcRenderer.invoke('stratum:connect'),request:(method,params)=>ipcRenderer.invoke('stratum:request',method,params),copy:text=>ipcRenderer.invoke('stratum:copy',text),logs:()=>ipcRenderer.invoke('stratum:logs'),window:(action)=>ipcRenderer.invoke('stratum:window',action)}));

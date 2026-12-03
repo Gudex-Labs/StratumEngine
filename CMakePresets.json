@@ -32,6 +32,46 @@
       "configurePreset": "windows-msvc",
       "configuration": "Release",
       "jobs": 4
+    },
+    {
+      "name": "editor-release",
+      "displayName": "Incremental editor (Release)",
+      "configurePreset": "windows-msvc",
+      "configuration": "Release",
+      "targets": [
+        "StratumEditor"
+      ],
+      "jobs": 4
+    },
+    {
+      "name": "editor-debug",
+      "displayName": "Incremental editor (Debug)",
+      "configurePreset": "windows-msvc",
+      "configuration": "Debug",
+      "targets": [
+        "StratumEditor"
+      ],
+      "jobs": 4
+    },
+    {
+      "name": "bridge-release",
+      "displayName": "Incremental Electron bridge (Release)",
+      "configurePreset": "windows-msvc",
+      "configuration": "Release",
+      "targets": [
+        "StratumEditorBridge"
+      ],
+      "jobs": 4
+    },
+    {
+      "name": "bridge-debug",
+      "displayName": "Incremental Electron bridge (Debug)",
+      "configurePreset": "windows-msvc",
+      "configuration": "Debug",
+      "targets": [
+        "StratumEditorBridge"
+      ],
+      "jobs": 4
     }
   ],
   "testPresets": [

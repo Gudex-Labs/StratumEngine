@@ -1,5 +1,6 @@
 #include <stratum/core/module_sdk.hpp>
 #include <stratum/gl_window.h>
+#include <stratum/editor_window.h>
 #include <stratum/window.h>
 #include <SDL3/SDL.h>
 #include <Windows.h>
@@ -197,6 +198,16 @@ StratumResult pump(void* instance) noexcept {
     return STRATUM_OK;
 }
 
+StratumResult native_handle(void* instance,uintptr_t* out) noexcept {
+    const auto& state=*static_cast<Platform*>(instance);
+    if(!out) return STRATUM_INVALID;
+    if(!state.on_owner()||!state.window||!state.context) return STRATUM_WRONG_STATE;
+    const auto props=SDL_GetWindowProperties(state.window);
+    auto* hwnd=SDL_GetPointerProperty(props,SDL_PROP_WINDOW_WIN32_HWND_POINTER,nullptr);
+    if(!hwnd) return STRATUM_FAILED;
+    *out=reinterpret_cast<uintptr_t>(hwnd);return STRATUM_OK;
+}
+constexpr StratumEditorWindowFunctions editor_window_api{native_handle};
 constexpr StratumWindowFunctions window_api{create_window,pump,destroy_window};
 constexpr StratumGlWindowFunctions gl_api{acquire,proc,make_current,drawable,swap_interval,swap,show};
 
@@ -215,7 +226,10 @@ StratumResult init(void* instance) noexcept {
     const auto result=state.host->register_service(state.host->context,STRATUM_WINDOW_ID,&window,&token);
     if (result!=STRATUM_OK) return result;
     const StratumService gl{sizeof(gl),STRATUM_GL_WINDOW_VERSION,&gl_api,&state,sizeof(gl_api)};
-    return state.host->register_service(state.host->context,STRATUM_GL_WINDOW_ID,&gl,&token);
+    const auto gl_result=state.host->register_service(state.host->context,STRATUM_GL_WINDOW_ID,&gl,&token);
+    if(gl_result!=STRATUM_OK) return gl_result;
+    const StratumService native{sizeof(native),1,&editor_window_api,&state,sizeof(editor_window_api)};
+    return state.host->register_service(state.host->context,STRATUM_EDITOR_WINDOW_ID,&native,&token);
 }
 StratumResult start(void*) noexcept { return STRATUM_OK; }
 void stop(void* instance) noexcept { teardown(*static_cast<Platform*>(instance)); }
