@@ -43,6 +43,11 @@ StratumResult STRATUM_CALL get_image(void* ctx,const char* id,StratumTextureImag
     return stratum::sdk::guard(s.host,[&]{return s.registry.image(id,cb,user);});
 }
 constexpr StratumTextureImageFunctions image_api{revision,get_image};
+StratumResult STRATUM_CALL get_texture_settings(void* ctx,const char* id,StratumTextureSettings* out) noexcept {
+    auto& s=*static_cast<State*>(ctx);if(s.owner!=std::this_thread::get_id())return STRATUM_WRONG_STATE;
+    return stratum::sdk::guard(s.host,[&]{return s.registry.texture_settings(id,out);});
+}
+constexpr StratumTextureSettingsFunctions settings_api{get_texture_settings};
 StratumResult STRATUM_CALL get_material(void* ctx,const char* id,StratumMaterialValue* out) noexcept {
     auto& s=*static_cast<State*>(ctx);if(s.owner!=std::this_thread::get_id())return STRATUM_WRONG_STATE;
     if(!id||!out)return STRATUM_INVALID;
@@ -60,15 +65,18 @@ StratumResult STRATUM_CALL get_material(void* ctx,const char* id,StratumMaterial
 }
 uint64_t STRATUM_CALL material_revision(void* ctx) noexcept {return static_cast<State*>(ctx)->registry.material_revision();}
 constexpr StratumMaterialAssetFunctions material_api{material_revision,get_material};
-StratumResult STRATUM_CALL get_graph(void* ctx,const char* id,StratumMaterialGraphReply cb,void* output) noexcept {
+StratumResult STRATUM_CALL get_materialx(void* ctx,const char* id,StratumMaterialXReportReply reply,void* output) noexcept {
     auto& s=*static_cast<State*>(ctx);if(s.owner!=std::this_thread::get_id())return STRATUM_WRONG_STATE;
-    if(!id||!cb)return STRATUM_INVALID;
-    try{const auto a=s.registry.request("resolve",{{"id",id}});if(a.at("kind")!="material"||!a.contains("graph"))return STRATUM_NOT_FOUND;
-        const auto bytes=a.at("graph").dump();if(bytes.empty()||bytes.size()>12000)return STRATUM_INVALID;
-        return cb(output,bytes.data(),static_cast<uint32_t>(bytes.size()));
-    }catch(const std::exception&){return STRATUM_NOT_FOUND;}
+    if(!id||!reply||std::char_traits<char>::length(id)>63)return STRATUM_INVALID;
+    try {if(s.registry.request("resolve",{{"id",id}}).at("kind")!="materialx")return STRATUM_NOT_FOUND;}
+    catch(const std::exception&){return STRATUM_NOT_FOUND;}
+    return stratum::sdk::guard(s.host,[&]() -> StratumResult {
+        const auto report=s.registry.request("materialxGenerate",{{"id",id}}).dump();
+        if(report.empty()||report.size()>1000000)return STRATUM_INVALID;
+        return reply(output,report.data(),static_cast<uint32_t>(report.size()));
+    });
 }
-constexpr StratumMaterialGraphAssetFunctions graph_api{get_graph};
+constexpr StratumMaterialXAssetFunctions materialx_api{material_revision,get_materialx};
 StratumResult init(void* ctx) noexcept {
     auto& s=*static_cast<State*>(ctx);
     const StratumService service{sizeof(service),STRATUM_ASSETS_VERSION,&service_api,&s,sizeof(service_api)};
@@ -81,10 +89,14 @@ StratumResult init(void* ctx) noexcept {
     const StratumService image{sizeof(image),STRATUM_TEXTURE_IMAGE_VERSION,&image_api,&s,sizeof(image_api)};
     const auto imageRegistered=s.host->register_service(s.host->context,STRATUM_TEXTURE_ASSET_ID,&image,&token);
     if(imageRegistered!=STRATUM_OK)return imageRegistered;
+    const StratumService settings{sizeof(settings),1,&settings_api,&s,sizeof(settings_api)};
+    const auto settingsRegistered=s.host->register_service(s.host->context,STRATUM_TEXTURE_SETTINGS_ID,&settings,&token);
+    if(settingsRegistered!=STRATUM_OK)return settingsRegistered;
     const StratumService material{sizeof(material),1,&material_api,&s,sizeof(material_api)};
-    const auto mat=s.host->register_service(s.host->context,STRATUM_MATERIAL_ASSET_SERVICE_ID,&material,&token);if(mat!=STRATUM_OK)return mat;
-    const StratumService graph{sizeof(graph),1,&graph_api,&s,sizeof(graph_api)};
-    return s.host->register_service(s.host->context,STRATUM_MATERIAL_GRAPH_ASSET_ID,&graph,&token);
+    const auto registeredMaterial=s.host->register_service(s.host->context,STRATUM_MATERIAL_ASSET_SERVICE_ID,&material,&token);
+    if(registeredMaterial!=STRATUM_OK)return registeredMaterial;
+    const StratumService mx{sizeof(mx),1,&materialx_api,&s,sizeof(materialx_api)};
+    return s.host->register_service(s.host->context,STRATUM_MATERIALX_ASSET_SERVICE_ID,&mx,&token);
 }
 StratumResult start(void*) noexcept {return STRATUM_OK;}
 void stop(void*) noexcept {}

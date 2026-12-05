@@ -1,0 +1,52 @@
+'use strict';
+const path=require('node:path');
+const {validateMaterialPreview}=require('./mx-preview-contract.cjs');
+class MxEditorWindow {
+ constructor({BrowserWindow,dialog,url,parent,owner}){Object.assign(this,{BrowserWindow,dialog,url,parent,owner});}
+ get active(){return !!this.window&&!this.window.isDestroyed();}
+ async open(args){
+  if(this.active||this.opening)throw Error('Close the current MaterialX Editor first');
+  this.opening=true;
+  try{
+   const owner=this.owner();if(!owner||typeof args?.id!=='string')throw Error('Material unavailable');
+   const listing=await owner.native('list');const asset=listing.find(a=>a.id===args.id&&a.kind==='materialx'&&a.root==='project'&&!a.error&&!a.missing);
+   if(!asset||this.owner()!==owner)throw Error('Material unavailable');
+   const document=await owner.action('materialxRead',{id:asset.id});
+   if(this.owner()!==owner||document?.id!==asset.id||typeof document.originalXml!=='string'||typeof document.xml!=='string')throw Error('Material unavailable');
+   const win=new this.BrowserWindow({parent:this.parent,width:1200,height:780,minWidth:850,minHeight:570,show:false,backgroundColor:'#171717',title:asset.name+' — MaterialX Editor',webPreferences:{preload:path.join(__dirname,'mx-editor-preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
+   this.window=win;const s=this.session={owner,asset,document,listing,busy:false,dirty:false};
+   win.webContents.setWindowOpenHandler(()=>({action:'deny'}));win.webContents.on('will-navigate',(e,url)=>{if(url!==this.url)e.preventDefault();});
+   win.on('close',e=>{if(s.busy){e.preventDefault();return;}if(s.dirty&&!s.discard){e.preventDefault();if(s.confirming)return;s.confirming=true;this.dialog.showMessageBox(win,{type:'warning',message:'Discard unsaved material changes?',buttons:['Keep Editing','Discard'],defaultId:0,cancelId:0}).then(r=>{if(r.response===1&&this.session===s){s.discard=true;win.close();}}).catch(()=>{}).finally(()=>{s.confirming=false;});}});
+   return await new Promise((resolve,reject)=>{
+    win.once('closed',()=>{this.window=null;this.session=null;Promise.resolve().then(()=>owner.bridge.request('materialPreviewRelease')).catch(()=>{}).finally(()=>resolve(s.listing));});
+    win.once('ready-to-show',()=>win.show());win.loadURL(this.url).catch(e=>{reject(e);win.destroy();});
+   });
+  }finally{this.opening=false;}
+ }
+ async action(e,action,args){
+  const w=this.window,s=this.session;
+  const trusted=()=>this.active&&this.session===s&&s&&e.sender===w.webContents&&e.senderFrame===w.webContents.mainFrame&&e.senderFrame.url===this.url&&!e.senderFrame.detached&&this.owner()===s.owner;
+  if(!trusted())throw Error('Untrusted MaterialX editor IPC');
+  if(action==='get')return {asset:s.asset,document:s.document,textures:s.listing.filter(a=>a.kind==='texture'&&a.root==='project'&&!a.error&&!a.missing)};
+  if(action==='dirty'){if(typeof args!=='boolean')throw Error('Invalid dirty state');s.dirty=args;return null;}
+  if(s.busy)throw Error('MaterialX editor busy');
+  s.busy=true;
+  try{
+   if(action==='save'){
+    if(!args||Object.keys(args).length!==1||typeof args.xml!=='string'||Buffer.byteLength(args.xml)>12000||!args.xml.trim())throw Error('Invalid MaterialX document');
+    const result=await s.owner.action('materialxSave',{id:s.asset.id,xml:args.xml,expectedXml:s.document.originalXml});
+    if(!trusted()||result?.id!==s.asset.id||typeof result.xml!=='string'||!Array.isArray(result.items))throw Error('Material save result invalid or project changed');
+    s.document={...s.document,xml:result.xml,originalXml:result.xml};s.listing=result.items;s.dirty=false;return s.document;
+   }
+   if(action==='preview'){
+    if(!args||Object.keys(args).length!==2||!['sphere','cube','plane'].includes(args.primitive))throw Error('Invalid MaterialX preview request');
+    const camera=args.camera;
+    if(!camera||Object.keys(camera).length!==7||!['yaw','pitch','distance','panX','panY','lightYaw','background'].every(k=>Number.isFinite(camera[k])))throw Error('Invalid MaterialX camera');
+    const frame=validateMaterialPreview(await s.owner.bridge.request('materialThumbnail',{materialx:s.asset.id,primitive:args.primitive,camera}));
+    if(!trusted()||frame.execution!=='materialx')throw Error('Expected native MaterialX preview');return frame;
+   }
+   throw Error('Unknown MaterialX editor command');
+  }finally{s.busy=false;}
+ }
+}
+module.exports={MxEditorWindow};

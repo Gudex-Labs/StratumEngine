@@ -44,13 +44,28 @@ class Assets {
   }
   async action(command,options){
     const args=options??{};
-    if(typeof args!=='object'||Array.isArray(args)||Buffer.byteLength(JSON.stringify(args))>16384)
+    if(typeof args!=='object'||Array.isArray(args)||Buffer.byteLength(JSON.stringify(args))>(command==='materialxSave'?30000:16384))
       throw new Error('Invalid asset action');
+    if(['material','updateMaterial','importMaterialX','exportMaterialX','compileMaterialGraph','compileShaderGraph'].includes(command))throw Error('Legacy material authoring retired; MaterialX migration pending');
     if(command==='preview')return this.preview(args.id,args.stamp);
     if(command==='list')return this.native('list');
     if(this.operationBusy)throw new Error('Asset operation in progress');
     this.operationBusy=true;
     try{
+      if(command==='createMaterialX'){
+        if(Object.keys(args).length!==1||typeof args.folder!=='string')throw new Error('Invalid MaterialX destination');
+        const result=await this.native(command,args);
+        if(typeof result?.id!=='string'||!Array.isArray(result.items)||!result.items.some(item=>item.id===result.id&&item.kind==='materialx'&&!item.missing))throw new Error('Invalid MaterialX creation result');
+        return result;
+      }
+      if(['materialxCatalog','materialxRead','materialxGenerate','materialxSave'].includes(command)){
+        // The registry accepts project-local IDs and native documents, not resource paths or shader source.
+        const allowed={materialxCatalog:['offset','count'],materialxRead:['id'],materialxGenerate:['id','xml'],materialxSave:['id','xml','expectedXml']}[command];
+        if(Object.keys(args).some(key=>!allowed.includes(key))||(command!=='materialxCatalog'&&typeof args.id!=='string'))throw new Error('Invalid MaterialX request');
+        if(command==='materialxSave'&&(typeof args.xml!=='string'||typeof args.expectedXml!=='string'))throw new Error('Invalid MaterialX save');
+        if(command==='materialxGenerate'&&args.xml!==undefined&&typeof args.xml!=='string')throw new Error('Invalid MaterialX draft');
+        return this.native(command,args);
+      }
       if(command==='importTexture'||command==='reimportTexture'){
         // The renderer cannot supply a source path; only a trusted file picker can.
         const reimport=command==='reimportTexture';
@@ -91,6 +106,13 @@ class Assets {
       }
       if(command==='instantiate'||command==='assign'){
         const asset=await this.native('resolve',{id:args.id});
+        if(asset.kind==='materialx'){
+          if(command!=='assign')throw new Error('Materials cannot be instantiated as geometry');
+          const report=await this.native('materialxGenerate',{id:asset.id});
+          if(report?.previewCompatibility?.opaqueStandardSurface!==true)throw new Error(report?.previewCompatibility?.reason||'Unsupported MaterialX surface');
+          // Preserve local descriptor for Detach. Only the registry-resolved ID is stored.
+          return this.levels.action('batch',{edits:[{command:'component',args:{id:args.entity,key:'mesh',action:'update',values:{materialAsset:asset.id}}}]});
+        }
         if(asset.kind==='material'){
           if(command!=='assign')throw new Error('Materials cannot be instantiated as geometry');
           // Only native validated descriptor values, not caller-provided fields, reach World.
@@ -113,12 +135,12 @@ class Assets {
         }
         return this.levels.action('batch',{edits:[{command:'component',args:{id:args.entity,key:'mesh',action:'update',values}}]});
       }
-      if(command==='material'||command==='updateMaterial'){
+      if(command==='updateTextureSettings'){
         const listing=await this.native(command,args);
         this.cache.clear();
         return listing;
       }
-      if(!['mkdir','rename','move','copy','trash','primitive','brush','importMaterialX','exportMaterialX'].includes(command))throw new Error('Unknown asset operation');
+      if(!['mkdir','rename','move','copy','trash','primitive','brush'].includes(command))throw new Error('Unknown asset operation');
       const names=args.paths??[args.path];
       if(!Array.isArray(names)||names.length<1||names.length>64)throw new Error('Invalid asset selection');
       if(command==='trash'){

@@ -31,6 +31,12 @@ typedef struct StratumTextureDesc {
     uint64_t bytes;
     const void* rgba;
 } StratumTextureDesc;
+/* Optional size-tagged extension. Base-only callers keep the original behavior.
+   filter: 0 nearest, 1 bilinear (nearest mip), 2 trilinear; address: 0 clamp, 1 repeat, 2 mirror. */
+typedef struct StratumTextureDescEx {
+    StratumTextureDesc base;
+    uint32_t filter, address_u, address_v, anisotropy;
+} StratumTextureDescEx;
 
 typedef struct StratumGpuInfo {
     uint32_t size, gl_major, gl_minor, profile_mask, flags, default_srgb;

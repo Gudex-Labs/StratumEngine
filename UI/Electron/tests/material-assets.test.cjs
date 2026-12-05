@@ -7,11 +7,11 @@ function fixture(){
  const levels={action:async(command,args)=>{calls.push(['world',{command,args}]);return {entities:[]};}};
  return {assets:new Assets({},bridge,levels,null,null,null),calls,material};
 }
-test('material creation and update use native asset commands',async()=>{
+test('retired material authoring is rejected before native IPC',async()=>{
  const {assets,calls,material}=fixture();
- await assets.action('material',{name:'Brick',folder:'Materials',material});
- await assets.action('updateMaterial',{id:'material-id',material});
- assert.deepEqual(calls.map(([m,p])=>[m,p.command]),[['assets','material'],['assets','updateMaterial']]);
+ for(const command of ['material','updateMaterial','importMaterialX','exportMaterialX','compileMaterialGraph','compileShaderGraph'])
+  await assert.rejects(assets.action(command,{material}),/retired/);
+ assert.equal(calls.length,0);
 });
 test('material assignment is a single World transaction using only resolved values',async()=>{
  const {assets,calls}=fixture();await assets.action('assign',{id:'material-id',entity:42,material:{preset:'injected'}});
@@ -19,10 +19,10 @@ test('material assignment is a single World transaction using only resolved valu
  await assert.rejects(assets.action('instantiate',{id:'material-id'}),/cannot be instantiated/);
  assert.equal(calls.filter(([m])=>m==='world').length,1);
 });
-test('failed material save/assignment does not leave the asset manager busy',async()=>{
- const {assets,material}=fixture();const request=assets.bridge.request;assets.bridge.request=async()=>{throw Error('invalid descriptor')};
- await assert.rejects(assets.action('material',{name:'Broken',material}),/invalid descriptor/);
- assets.bridge.request=request;await assets.action('material',{name:'Fixed',material});
+test('failed material assignment does not leave the asset manager busy',async()=>{
+ const {assets}=fixture();const request=assets.bridge.request;assets.bridge.request=async()=>{throw Error('invalid descriptor')};
+ await assert.rejects(assets.action('assign',{id:'material-id',entity:42}),/invalid descriptor/);
+ assets.bridge.request=request;await assets.action('assign',{id:'material-id',entity:42});
 });
 
 test('texture import uses trusted picker, ignores cancelled selection and refuses renderer paths',async()=>{
@@ -42,4 +42,38 @@ test('imported material assignment forwards stable resolved texture reference',a
  const {assets,calls,material}=fixture();material.preset='none';material.texture='1ee5caf0-35c0-4484-8133-ba4329b532c4:1';
  await assets.action('assign',{id:'material-id',entity:42,texture:'../bad.png'});
  assert.equal(calls[1][1].args.edits[0].args.values.texture,material.texture);
+});
+
+test('MaterialX creation returns newly registered card and listing without reopening a folder',async()=>{
+ const {assets,calls}=fixture();const created={id:'native-id',kind:'materialx',path:'Materials/NewMaterial.mtlx',name:'NewMaterial.mtlx'};
+ assets.bridge.request=async(method,p)=>{calls.push([method,p]);return {id:created.id,items:[created]}};
+ assert.deepEqual(await assets.action('createMaterialX',{folder:'Materials'}),{id:created.id,items:[created]});
+ assert.deepEqual(calls,[['assets',{command:'createMaterialX',args:{folder:'Materials'}}]]);
+ await assert.rejects(assets.action('createMaterialX',{folder:'',source:'outside.mtlx'}),/Invalid MaterialX destination/);
+ assets.bridge.request=async()=>({id:'missing',items:[created]});
+ await assert.rejects(assets.action('createMaterialX',{folder:''}),/Invalid MaterialX creation result/);
+ assert.equal(assets.operationBusy,false);
+});
+test('MaterialX authoring requests forward only allowed project IDs and XML documents',async()=>{
+ const {assets,calls}=fixture();const id='native-id',xml='<materialx version="1.39"/>';
+ for(const [command,args] of [['materialxCatalog',{offset:0,count:16}],['materialxRead',{id}],['materialxGenerate',{id,xml}],['materialxSave',{id,xml,expectedXml:xml}]]){
+  await assets.action(command,args);assert.deepEqual(calls.at(-1),['assets',{command,args}]);
+ }
+ const count=calls.length;
+ await assert.rejects(assets.action('materialxGenerate',{id,source:'arbitrary GLSL'}),/Invalid MaterialX request/);
+ await assert.rejects(assets.action('materialxSave',{id,xml}),/Invalid MaterialX save/);
+ await assert.rejects(assets.action('materialxRead',{path:'outside.mtlx'}),/Invalid MaterialX request/);
+ assert.equal(calls.length,count);assert.equal(assets.operationBusy,false);
+});
+
+test('MaterialX assignment validates native report and stores only a stable link, preserving local appearance',async()=>{
+ const {assets,calls}=fixture();let supported=true;
+ assets.bridge.request=async(method,p)=>{calls.push([method,p]);return p.command==='resolve'?{id:'mx-id',kind:'materialx'}:{previewCompatibility:{opaqueStandardSurface:supported,reason:'Transparent surface'}}};
+ await assets.action('assign',{id:'mx-id',entity:42,materialAsset:'injected',texture:'outside'});
+ assert.deepEqual(calls.map(c=>c[1].command),['resolve','materialxGenerate','batch']);
+ assert.deepEqual(calls[2][1].args.edits[0].args.values,{materialAsset:'mx-id'});
+ supported=false;await assert.rejects(assets.action('assign',{id:'mx-id',entity:42}),/Transparent surface/);
+ await assert.rejects(assets.action('instantiate',{id:'mx-id'}),/cannot be instantiated/);
+ assert.equal(calls.filter(([m])=>m==='world').length,1);
+ assert.equal(assets.operationBusy,false);
 });

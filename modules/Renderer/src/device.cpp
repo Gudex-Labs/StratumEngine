@@ -1,5 +1,4 @@
 #include "device.hpp"
-#include <stratum/scene_shader.hpp>
 #include <stratum/core/module_sdk.hpp>
 
 #include <algorithm>
@@ -173,7 +172,6 @@ void Device::shutdown() noexcept {
     reset_state();
     active_=nullptr;
     meshes_.clear();vertices_.clear();indices_.clear();targets_.clear();textures_.clear();programs_.clear();
-    graph_cache_={};graph_scene_source_.clear();
     material_.name.reset();present_.reset();resolve_.reset();grid_.reset();empty_vao_.reset();
     for(auto& f:shadow_frames_)f.reset();for(auto& t:shadow_depths_)t.reset();
     shadow_program_.reset();sky_program_.reset();shadow_size_=cascade_count_=0;prepared_=false;
@@ -217,13 +215,18 @@ Name Device::compile_text(GLenum stage,const char* path,const std::string& text)
     if(!log.empty()) sdk::log(host_,STRATUM_WARN,("GLSL "+name+": "+log).c_str());
     return shader;
 }
-Name Device::link(const char* vs,const char* fs_path,const std::string* generated) {
-    auto vertex=compile(GL_VERTEX_SHADER,vs);
+Name Device::link(const char* vs,const char* fs_path,const std::string* generated,const std::string* generatedVertex) {
+    auto vertex=generatedVertex?compile_text(GL_VERTEX_SHADER,vs,*generatedVertex):compile(GL_VERTEX_SHADER,vs);
     auto fragment=generated?compile_text(GL_FRAGMENT_SHADER,fs_path,*generated):compile(GL_FRAGMENT_SHADER,fs_path);
     Name p(gl_,GL_PROGRAM);
     p.id=gl_.CreateProgram();
     if(!p.id) throw std::runtime_error("glCreateProgram returned 0");
-    gl_.AttachShader(p.id,vertex.id);gl_.AttachShader(p.id,fragment.id);gl_.LinkProgram(p.id);
+    gl_.AttachShader(p.id,vertex.id);gl_.AttachShader(p.id,fragment.id);
+    if(generatedVertex){
+        constexpr std::array names{"i_position","i_normal","i_texcoord_0","i_color_0","i_tangent","i_bitangent"};
+        for(GLuint i=0;i<names.size();++i)gl_.BindAttribLocation(p.id,i,names[i]);
+    }
+    gl_.LinkProgram(p.id);
     GLint status{},length_log{};
     gl_.GetProgramiv(p.id,GL_LINK_STATUS,&status);gl_.GetProgramiv(p.id,GL_INFO_LOG_LENGTH,&length_log);
     std::string log(static_cast<size_t>(std::max(length_log,1)),'\0');
@@ -237,31 +240,26 @@ Name Device::link(const char* vs,const char* fs_path,const std::string* generate
     label(p,vs);
     return p;
 }
-Program Device::scene_program(const char* vs,const char* fs_path,const std::string* generated,bool graph_mapping) {
-    const bool worldMapped=generated?graph_mapping:std::string_view(vs)=="scene.vert"&&std::string_view(fs_path)=="preview_material.frag";
-    Program p{link(vs,generated?fs_path:worldMapped?"scene.frag":fs_path,generated)};
-    p.world_mapping=worldMapped;p.graph_program=generated!=nullptr;
-    const bool pbr=generated&&generated->find("struct StratumPbr")!=std::string::npos;
+Program Device::scene_program(const char* vs,const char* fs_path) {
+    const bool worldMapped=std::string_view(vs)=="scene.vert"&&std::string_view(fs_path)=="preview_material.frag";
+    Program p{link(vs,worldMapped?"scene.frag":fs_path)};
+    p.world_mapping=worldMapped;
     const auto mapping=gl_.GetUniformLocation(p.name.id,"uWorldMapping");
     if(mapping>=0)gl_.ProgramUniform1i(p.name.id,mapping,worldMapped?1:0);
     constexpr std::array attrs{"aPosition","aNormal","aUv","aColor"};
     for(GLint i=0;i<static_cast<GLint>(attrs.size());++i)
         {const auto location=gl_.GetAttribLocation(p.name.id,attrs[static_cast<size_t>(i)]);
-        // Constant graphs may remove UV; PBR with a black base can remove vertex color.
-        if(location!=i&&!(generated&&location==-1&&(i==2||(pbr&&i==3))))throw std::runtime_error("Scene shader vertex attribute interface");}
+        if(location!=i)throw std::runtime_error("Scene shader vertex attribute interface");}
     const auto uniform=[&](const char* name){
         const auto location=gl_.GetUniformLocation(p.name.id,name);
         if(location<0) throw std::runtime_error(std::string("Scene shader missing uniform ")+name);
         return location;
     };
     p.vp=uniform("uViewProjection");p.model=uniform("uModel");p.normal=uniform("uNormal");
-    p.colored=pbr?gl_.GetUniformLocation(p.name.id,"uHasColor"):uniform("uHasColor");p.texture=generated?gl_.GetUniformLocation(p.name.id,"uTexture"):uniform("uTexture");p.textured=generated?gl_.GetUniformLocation(p.name.id,"uTextured"):uniform("uTextured");
+    p.colored=uniform("uHasColor");p.texture=uniform("uTexture");p.textured=uniform("uTextured");
     p.lit=uniform("uLit");
-    // PBR does not use legacy Phong uniforms. Constant-folded PBR variants
-    // may also remove lighting and tint inputs. GL ignores uniform location -1.
-    const auto lightingUniform=[&](const char* name){return pbr?gl_.GetUniformLocation(p.name.id,name):uniform(name);};
-    p.tint=lightingUniform("uTint");p.eye=lightingUniform("uEye");p.light=lightingUniform("uLight");
-    p.specular=lightingUniform("uSpecular");p.shininess=lightingUniform("uShininess");
+    p.tint=uniform("uTint");p.eye=uniform("uEye");p.light=uniform("uLight");
+    p.specular=uniform("uSpecular");p.shininess=uniform("uShininess");
     if(p.texture>=0)gl_.ProgramUniform1i(p.name.id,p.texture,0);
     // Optional extension for custom shaders retaining the original ABI.
     p.preview=gl_.GetUniformLocation(p.name.id,"uPreview");
@@ -277,38 +275,5 @@ Program Device::scene_program(const char* vs,const char* fs_path,const std::stri
     if(depth2>=0)gl_.ProgramUniform1i(p.name.id,depth2,2);
     if(depth3>=0)gl_.ProgramUniform1i(p.name.id,depth3,3);
     return p;
-}
-StratumResult Device::graph_batch(){
-    if(active_)return STRATUM_WRONG_STATE;
-    graph_cache_.begin();return STRATUM_OK;
-}
-StratumResult Device::graph_program(const char* bytes,uint32_t size,uint32_t mapping,StratumRenderHandle* out){
-    if(active_||!graph_cache_.batch)return STRATUM_WRONG_STATE;
-    if(!bytes||!size||size>STRATUM_GRAPH_PROGRAM_MAX_JSON||mapping>1||!out)return STRATUM_INVALID;
-    *out=0;auto& cache=graph_cache_;const std::string_view graph(bytes,size);
-    if(auto* hit=cache.exact(graph,mapping)){*out=cache.touch(*hit);return STRATUM_OK;}
-    try{
-        const auto ir=materials::shader::lower(materials::Json::parse(graph));
-        if(graph_scene_source_.empty())graph_scene_source_=source(assets_,"scene.frag",".frag");
-        auto fragment=materials::shader::scene_fragment(ir,graph_scene_source_);
-        if(auto* hit=cache.semantic(fragment,mapping)){cache.remember(*hit,graph);*out=cache.touch(*hit);return STRATUM_OK;}
-        auto* victim=cache.victim();
-        if(cache.entries.size()>=cache.capacity&&!victim)return STRATUM_BUSY;
-        // Prepare cache storage before creating a driver program. A failed
-        // compile cannot evict the last valid entry or publish a handle.
-        GraphProgramEntry entry{{std::string(graph)},std::move(fragment),mapping,0,cache.batch};
-        if(!victim)cache.entries.reserve(cache.capacity);
-        auto program=scene_program("scene.vert","generated_graph.frag",&entry.source,mapping!=0);
-        program.graph_extra_textures=ir.bindings.empty()?0:static_cast<uint32_t>(ir.bindings.size()-1);
-        if(!check("Allocate graph GLSL program")){++cache.failures;return STRATUM_FAILED;}
-        entry.handle=programs_.insert(std::move(program));*out=entry.handle;
-        if(victim){programs_.erase(victim->handle);*victim=std::move(entry);++cache.evictions;}
-        else cache.entries.push_back(std::move(entry));
-        ++cache.compiled;return STRATUM_OK;
-    }catch(const std::exception& e){++cache.failures;sdk::log(host_,STRATUM_ERROR,e.what());return STRATUM_FAILED;}
-}
-StratumResult Device::graph_stats(StratumGraphProgramStats* out){
-    if(!out||out->size!=sizeof(*out))return STRATUM_INVALID;
-    const auto& c=graph_cache_;*out={sizeof(*out),static_cast<uint32_t>(c.entries.size()),c.compiled,c.hits,c.evictions,c.draws,c.failures};return STRATUM_OK;
 }
 }

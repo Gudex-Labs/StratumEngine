@@ -1,5 +1,6 @@
 #include "primitives.hpp"
 #include "validation.hpp"
+#include "external_texture_cache.hpp"
 
 #include <iostream>
 #include <stdexcept>
@@ -44,6 +45,12 @@ void descriptors() {
     uint8_t padded[20]{};
     StratumTextureDesc t{sizeof(t),2,2,12,STRATUM_SRGBA8,0,0,1,sizeof(padded),padded};
     expect(ValidTexture(t,8192),"Padded texture without final-row padding");
+    {StratumTextureDescEx ex{t,1,2,0,8};ex.base.size=sizeof(ex);
+     expect(ValidTexture(ex.base,8192),"Extended texture sampler descriptor");
+     const auto s=texture_sampler(ex.base);expect(s.filter==1&&s.addressU==2&&s.addressV==0&&s.anisotropy==8,"Independent sampler axes");
+     ex.address_v=3;expect(!ValidTexture(ex.base,8192),"Invalid sampler address rejected");
+     ex.address_v=0;ex.anisotropy=3;expect(!ValidTexture(ex.base,8192),"Invalid anisotropy rejected");
+     expect(texture_sampler(t).filter==(t.linear_filter?2u:0u),"Legacy sampler descriptor unchanged");}
     t.bytes=19;
     expect(!ValidTexture(t,8192),"Short final row");
     t.bytes=20;t.stride=UINT32_MAX;
@@ -53,6 +60,18 @@ void descriptors() {
     expect(ValidExtent(3840,2160,8192,16)&&!ValidExtent(3840,2160,8192,16+12*4)&&
            ValidExtent(1920,1080,8192,16+12*4),"HDR and multisample storage budget");
 
+    {ExternalTextureCache cache;std::set<std::string> pinned;std::set<StratumRenderHandle> released;
+     auto release=[&](StratumRenderHandle h){released.insert(h);return true;};
+     for(unsigned i=0;i<12;++i){const auto id=std::to_string(i);pinned.insert(id);expect(cache.admit(1024,pinned,release),"More than eight scene textures");cache.insert(id,i+1,1024);}
+     expect(cache.entries.size()==12&&released.empty(),"No global eight-texture limit");
+     expect(cache.find("0")->handle==1,"Cache hit");
+     pinned={"0"};expect(cache.admit(ExternalTextureCache::budget-1024,pinned,release),"LRU budget eviction");
+     expect(cache.entries.size()==1&&cache.bytes==1024&&cache.find("0")&&released.size()==11&&!released.contains(1),"Pinned texture survives eviction");
+     expect(!cache.admit(ExternalTextureCache::budget,pinned,release),"Reject budget overflow with pinned resources");
+     cache.clear();pinned.clear();
+     for(size_t i=0;i<ExternalTextureCache::capacity;++i){const auto id=std::to_string(i);cache.insert(id,0,0);pinned.insert(id);}
+     expect(!cache.admit(0,pinned,release),"Bound missing-texture cache");pinned.erase("0");
+     expect(cache.admit(0,pinned,release)&&!cache.find("0"),"Evict unused missing entry");}
     Pool<int,STRATUM_MESH> pool;
     const auto h=pool.insert(12);
     expect(pool.get(h)&&*pool.get(h)==12&&pool.count()==1,"Live handle");

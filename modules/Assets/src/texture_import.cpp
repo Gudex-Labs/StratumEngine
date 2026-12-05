@@ -11,9 +11,6 @@
 namespace stratum::assets {
 namespace {
 namespace dx = DirectX;
-constexpr std::string_view magicV1 = "STRTEX01", magicV2 = "STRTEX02";
-constexpr uint64_t byteLimit = 256ull * 1024 * 1024;
-
 void verify(HRESULT result, const char* message) {
     if (FAILED(result)) throw std::invalid_argument(message);
 }
@@ -23,28 +20,6 @@ struct ComScope {
     ComScope() { if (result != RPC_E_CHANGED_MODE) verify(result, "Cannot start the WIC imaging apartment"); }
     ~ComScope() { if (SUCCEEDED(result)) CoUninitialize(); }
 };
-
-uint32_t read_u32(const uint8_t* p) {
-    return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
-}
-
-TextureInfo read_header(std::ifstream& stream, uintmax_t length) {
-    std::array<char, 8> magic{};
-    if (!stream.read(magic.data(), magic.size())) throw std::invalid_argument("Invalid texture signature");
-    const std::string_view version(magic.data(), magic.size());
-    TextureInfo info{STRATUM_TEXTURE_SIDE, STRATUM_TEXTURE_SIDE, STRATUM_TEXTURE_SRGBA8};
-    auto headerSize = magic.size();
-    if (version == magicV2) {
-        std::array<uint8_t, 12> fields{};
-        if (!stream.read(reinterpret_cast<char*>(fields.data()), fields.size())) throw std::invalid_argument("Truncated texture header");
-        info = {read_u32(fields.data()), read_u32(fields.data() + 4), read_u32(fields.data() + 8)};
-        headerSize += fields.size();
-    } else if (version != magicV1) {
-        throw std::invalid_argument("Invalid texture signature");
-    }
-    if (length != headerSize + info.bytes()) throw std::invalid_argument("Invalid texture payload size");
-    return info;
-}
 
 DXGI_FORMAT pixel_format(uint32_t format) {
     if (format == STRATUM_TEXTURE_LINEAR_RGBA16F) return DXGI_FORMAT_R16G16B16A16_FLOAT;
@@ -78,50 +53,6 @@ std::vector<uint8_t> legacy_resize(const TextureInfo& input, std::span<const uin
     }
     return packed_pixels(view, info);
 }
-}
-
-uint32_t TextureInfo::stride() const {
-    if (format < STRATUM_TEXTURE_SRGBA8 || format > STRATUM_TEXTURE_LINEAR_RGBA16F)
-        throw std::invalid_argument("Invalid texture pixel format");
-    if (!width || width > STRATUM_TEXTURE_MAX_SIDE || !height || height > STRATUM_TEXTURE_MAX_SIDE)
-        throw std::invalid_argument("Texture axes must be in 1..8192");
-    return width * (format == STRATUM_TEXTURE_LINEAR_RGBA16F ? 8u : 4u);
-}
-
-uint32_t TextureInfo::bytes() const {
-    const auto count = uint64_t(stride()) * height;
-    if (count > byteLimit) throw std::invalid_argument("Decoded texture exceeds 256 MiB");
-    return static_cast<uint32_t>(count);
-}
-
-TextureHeader texture_header(const TextureInfo& info) {
-    (void)info.bytes();
-    TextureHeader header{};
-    std::copy(magicV2.begin(), magicV2.end(), header.begin());
-    const std::array fields{info.width, info.height, info.format};
-    for (size_t i = 0; i < fields.size(); ++i)
-        for (unsigned b = 0; b < 4; ++b) header[8 + i * 4 + b] = static_cast<uint8_t>(fields[i] >> (b * 8));
-    return header;
-}
-
-TextureInfo read_texture_info(const std::filesystem::path& path) {
-    std::ifstream stream(path, std::ios::binary);
-    return read_header(stream, std::filesystem::file_size(path));
-}
-
-TextureImage read_texture(const std::filesystem::path& path) {
-    std::ifstream stream(path, std::ios::binary);
-    const auto info = read_header(stream, std::filesystem::file_size(path));
-    const bool versionOne = stream.tellg() == std::streamoff(8);
-    TextureImage image{info, std::vector<uint8_t>(info.bytes())};
-    if (!stream.read(reinterpret_cast<char*>(image.pixels.data()), image.pixels.size()))
-        throw std::invalid_argument("Truncated texture payload");
-    if (versionOne) {
-        for (size_t i = 3; i < image.pixels.size(); i += 4) {
-            if (image.pixels[i] != 255) throw std::invalid_argument("Expected opaque alpha on a v1 texture");
-        }
-    }
-    return image;
 }
 
 TextureImage decode_texture(const std::filesystem::path& source, bool linear) {
@@ -192,6 +123,55 @@ TextureImage decode_texture(const std::filesystem::path& source, bool linear) {
     }
     verify(dx::FlipRotate(view, dx::TEX_FR_FLIP_VERTICAL, flipped), "DirectXTex could not normalize image row order");
     return {info, packed_pixels(*flipped.GetImage(0, 0, 0), info)};
+}
+
+// Authoring changes never rewrite source pixels. Both backends upload this derived image.
+TextureImage prepare_texture(TextureImage image){
+    auto& info=image.info;
+    if(!valid_settings(info.settings))throw std::invalid_argument("Invalid texture settings");
+    if(info.settings.flip_green){
+        if(info.format!=STRATUM_TEXTURE_LINEAR_RGBA8)throw std::invalid_argument("Flip Green requires linear RGBA8");
+        for(size_t i=1;i<image.pixels.size();i+=4)image.pixels[i]=255-image.pixels[i];
+    }
+    const auto [w,h]=limited_extent(info.width,info.height,info.settings.max_size);
+    if(w!=info.width||h!=info.height){
+        const ComScope com;
+        dx::Image view{info.width,info.height,pixel_format(info.format),info.stride(),image.pixels.size(),image.pixels.data()};
+        dx::ScratchImage resized;
+        verify(dx::Resize(view,w,h,dx::TEX_FILTER_LINEAR,resized),"Cannot resize texture");
+        info.width=w;info.height=h;
+        image.pixels=packed_pixels(*resized.GetImage(0,0,0),info);
+    }
+    return image;
+}
+
+TextureImage inspect_texture(TextureImage image,uint32_t mip,uint32_t channel){
+    if(channel>4)throw std::invalid_argument("Invalid texture preview channel");
+    image=prepare_texture(std::move(image));
+    const auto& info=image.info;
+    if(mip>=mip_count(info.width,info.height,info.settings.mipmaps!=0))throw std::invalid_argument("Invalid mip level");
+    const ComScope com;
+    dx::Image view{info.width,info.height,pixel_format(info.format),info.stride(),image.pixels.size(),image.pixels.data()};
+    dx::ScratchImage mipImage,resized,converted;
+    for(uint32_t i=0;i<mip;++i){
+        dx::ScratchImage next;
+        verify(dx::Resize(view,std::max<size_t>(1,view.width/2),std::max<size_t>(1,view.height/2),dx::TEX_FILTER_LINEAR,next),"Cannot generate preview mip level");
+        mipImage=std::move(next);view=*mipImage.GetImage(0,0,0);
+    }
+    const auto [w,h]=limited_extent(static_cast<uint32_t>(view.width),static_cast<uint32_t>(view.height),256);
+    if(w!=view.width||h!=view.height){
+        verify(dx::Resize(view,w,h,dx::TEX_FILTER_LINEAR,resized),"Cannot resize texture preview");
+        view=*resized.GetImage(0,0,0);
+    }
+    // Display linear data channels numerically, not as sRGB color. HDR is clamped for this LDR inspection.
+    if(view.format!=DXGI_FORMAT_R8G8B8A8_UNORM&&view.format!=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB){
+        verify(dx::Convert(view,DXGI_FORMAT_R8G8B8A8_UNORM,dx::TEX_FILTER_DEFAULT,.5f,converted),"Cannot convert texture preview");
+        view=*converted.GetImage(0,0,0);
+    }
+    TextureInfo result{w,h,STRATUM_TEXTURE_LINEAR_RGBA8};
+    auto pixels=packed_pixels(view,result);
+    if(channel)for(size_t i=0;i<pixels.size();i+=4){auto v=pixels[i+channel-1];pixels[i]=pixels[i+1]=pixels[i+2]=v;pixels[i+3]=255;}
+    return {result,std::move(pixels)};
 }
 
 std::vector<uint8_t> legacy_albedo(const TextureInfo& info, std::span<const uint8_t> source) {

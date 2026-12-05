@@ -1,4 +1,5 @@
 #pragma once
+#include <stratum/texture_sampler.hpp>
 #include <stratum/renderer.h>
 
 #include <limits>
@@ -39,11 +40,10 @@ inline bool ValidExtent(uint32_t w,uint32_t h,uint32_t limit,uint64_t bytesPerPi
 }
 inline bool ValidTexture(const StratumTextureDesc& d,uint32_t limit) noexcept {
     const uint32_t pixelSize=d.format==STRATUM_RGBA16F ? 8 : 4;
-    return d.size==sizeof(d) && ValidExtent(d.width,d.height,limit,pixelSize) && d.rgba &&
+    return valid_texture_sampler(d) && ValidExtent(d.width,d.height,limit,pixelSize) && d.rgba &&
            d.stride>=uint64_t(d.width)*pixelSize && d.stride%pixelSize==0 && d.bytes<=maxStorage &&
            static_cast<uint64_t>(d.stride)*(d.height-1)+uint64_t(d.width)*pixelSize<=d.bytes &&
-           (d.format==STRATUM_RGBA8 || d.format==STRATUM_SRGBA8 || d.format==STRATUM_RGBA16F) &&
-           d.linear_filter<=1 && d.repeat<=1 && d.mipmaps<=1;
+           (d.format==STRATUM_RGBA8 || d.format==STRATUM_SRGBA8 || d.format==STRATUM_RGBA16F);
 }
 
 inline uint32_t Kind(StratumRenderHandle h) noexcept { return static_cast<uint32_t>(h>>56); }

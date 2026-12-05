@@ -493,6 +493,13 @@ void World::push(std::deque<Snapshot>& history,Snapshot entry) {
 Json World::request(std::string_view command,const Json& args) {
     check(args.is_object(),"World arguments must be an object");
     if(command=="get") return id_.empty()?Json(nullptr):snapshot();
+    if(command=="materialDropTarget") {
+        if(id_.empty()||gesture_)return false;
+        try {
+            const auto id=resolve(args.at("id"));update();const auto& e=entities_.at(id);
+            return e.enabled&&e.components.contains("mesh")&&(!e.components.contains("visibility")||e.components.at("visibility").at("visible").get<bool>());
+        }catch(const std::exception&){return false;}
+    }
     if(command=="materialPreview") {
         if(args.empty()){const bool changed=materialPreview_.has_value();materialPreview_.reset();return {{"accepted",false},{"changed",changed}};}
         // Reuse the mesh descriptor validation rules; no editing transaction.

@@ -8,9 +8,11 @@ typedef struct StratumMaterialAssetFunctions {
     uint64_t (STRATUM_CALL *revision)(void*);
     StratumResult (STRATUM_CALL *get)(void*,const char*,StratumMaterialValue*);
 } StratumMaterialAssetFunctions;
-#define STRATUM_MATERIAL_GRAPH_ASSET_ID "stratum.assets.material_graph"
-typedef StratumResult (STRATUM_CALL *StratumMaterialGraphReply)(void*,const char*,uint32_t);
-typedef struct StratumMaterialGraphAssetFunctions {
-    StratumResult (STRATUM_CALL *get)(void*,const char*,StratumMaterialGraphReply,void*);
-} StratumMaterialGraphAssetFunctions;
+/* Native ShaderGen report from the project registry; no caller-supplied source. */
+#define STRATUM_MATERIALX_ASSET_SERVICE_ID "stratum.assets.materialx"
+typedef StratumResult (STRATUM_CALL *StratumMaterialXReportReply)(void*,const char*,uint32_t);
+typedef struct StratumMaterialXAssetFunctions {
+    uint64_t (STRATUM_CALL *revision)(void*);
+    StratumResult (STRATUM_CALL *get)(void*,const char*,StratumMaterialXReportReply,void*);
+} StratumMaterialXAssetFunctions;
 #endif

@@ -1,4 +1,4 @@
-#include <stratum/material_graph.hpp>
+#include <stratum/material_asset.hpp>
 #include <iostream>
 #include <limits>
 using namespace stratum::materials;
@@ -30,31 +30,11 @@ int main() {
             auto v=imported;v["texture"]=bad;rejects([&]{validate(v);});
         }
         invalid=imported;invalid["preset"]="brick";rejects([&]{validate(invalid);});
-        auto node=[](const char* id,const char* type,Json value){return Json{{"id",id},{"type",type},{"x",0},{"y",0},{"value",value}};};
-        auto link=[](const char* from,const char* to,const char* pin){return Json{{"from",from},{"to",to},{"pin",pin}};};
-        Json graph={{"version",1},{"nodes",Json::array({node("sample","TextureSample",id),node("tint","VectorParameter",{.5,.25,1.0}),node("math","Multiply",nullptr),node("output","Output",nullptr)})},{"links",Json::array({link("sample","math","A"),link("tint","math","B"),link("math","output","Base Color")})}};
-        Json expected={{"preset","none"},{"texture",id},{"tint",{.5,.25,1.0}}};
-        check(compile_graph(graph)==expected);check(parse_graph_document(graph_document(graph))==expected);check(parse_graph_document(document(good))==good);
-        auto corrupt=graph_document(graph);corrupt["material"]["tint"][0]=.75;rejects([&]{parse_graph_document(corrupt);});
-        auto broken=graph;broken["links"][0]["from"]="math";rejects([&]{compile_graph(broken);});
-        broken=graph;broken["links"].erase(broken["links"].begin());rejects([&]{compile_graph(broken);});
-        broken=graph;broken["nodes"][1]=node("tint","TextureSample",id);rejects([&]{compile_graph(broken);});
-        broken=graph;broken["links"].push_back(link("tint","output","Metallic"));rejects([&]{compile_graph(broken);});
-        broken=graph;broken["nodes"][0]=node("sample","Constant",.25);broken["nodes"][2]=node("math","Add",nullptr);
-        check(compile_graph(broken).at("tint")==Json::array({.75,.5,1.0}));
-        broken["nodes"][2]=node("math","OneMinus",nullptr);broken["links"]=Json::array({link("sample","math","Input"),link("math","output","Base Color")});check(compile_graph(broken).at("tint")==Json::array({.75,.75,.75}));
-        broken=graph;broken["nodes"].push_back(node("a","Multiply",nullptr));broken["nodes"].push_back(node("b","Multiply",nullptr));broken["links"].push_back(link("a","b","A"));broken["links"].push_back(link("b","a","A"));rejects([&]{compile_graph(broken);});
-        auto annotated=graph;annotated["nodes"].push_back(node("note","Comment",{{"text","Texture and tint"},{"width",400},{"height",300}}));
-        annotated["nodes"].push_back(node("reroute","Reroute",nullptr));
-        annotated["links"][2]=link("math","reroute","Input");annotated["links"].push_back(link("reroute","output","Base Color"));
-        check(compile_graph(annotated)==expected);check(parse_graph_document(graph_document(annotated))==expected);
-        broken=annotated;broken["links"][2]["from"]="note";rejects([&]{compile_graph(broken);});
-        broken=annotated;broken["links"][2]["from"]="output";rejects([&]{compile_graph(broken);});
-        broken=annotated;broken["nodes"][4]["value"]["width"]=0;rejects([&]{compile_graph(broken);});
-        broken=annotated;broken["nodes"][4]["value"]["text"]=std::string(257,'x');rejects([&]{compile_graph(broken);});
-        broken=annotated;broken["links"][0]["from"]="reroute";rejects([&]{compile_graph(broken);});
-        std::cout<<"PASS comment persistence, reroute lowering, invalid annotations and cycles\n";
-        std::cout<<"PASS material graph native lowering, roundtrip, legacy, cache integrity and invalid edges\n";
+        Json old={{"format","StratumMaterial"},{"version",2},{"material",imported},{"graph",{{"nodes",Json::array()}}}};
+        check(read_legacy_descriptor(old)==imported);check(read_legacy_descriptor(document(good))==good);
+        old["material"]["texture"]="../escape";rejects([&]{read_legacy_descriptor(old);});
+        old["material"]=imported;old.erase("graph");rejects([&]{read_legacy_descriptor(old);});
+        std::cout<<"PASS read-only v2 descriptor compatibility, no graph evaluation\n";
         std::cout<<"PASS imported albedo reference validation\n";
         std::cout<<"PASS six presets, strict format and version, numeric bounds, nonfinite/unknown properties\n";
         return 0;

@@ -5,7 +5,10 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const os=require('node:os');
 const path=require('node:path');
+const {legacyDescriptor}=require('./legacy-descriptor-fixture.cjs');
 const {assertAlbedoFixture}=require('./texture-fixture.cjs');
+const defaultSettings={mipmaps:1,filter:2,addressU:1,addressV:1,maxSize:8192,flipGreen:0,anisotropy:1};
+function expectedTexture(width,height,format){let bytes=0,w=width,h=height,mipLevels=0;do{bytes+=w*h*(format===3?8:4);mipLevels++;if(w===1&&h===1)break;w=Math.max(1,w>>1);h=Math.max(1,h>>1)}while(true);return {width,height,format,gpuWidth:width,gpuHeight:height,mipLevels,estimatedBytes:bytes,settings:defaultSettings};}
 
 async function run(){
  const exe=path.resolve(process.argv[2]);
@@ -59,15 +62,15 @@ async function run(){
   const brush=(await asset('brush',{name:'Wedge',primitive:'wedge'})).find(item=>item.path==='Wedge.stratumbrush');
   assert.equal((await asset('resolve',{id:brush.id})).brush.primitive,'wedge');
   const props={preset:'brick',tint:[.25,.5,.75]};
-  const mat=(await asset('material',{name:'Brick',folder:'Props',material:props})).find(item=>item.path==='Props/Brick.stratummaterial');
+  const mat=await legacyDescriptor(project,asset,'Props/Brick.stratummaterial',props,{create:true});
   assert.deepEqual(mat.material,props);
   assert.deepEqual((await asset('resolve',{id:mat.id})).material,props);
   await assert.rejects(asset('material',{name:'Brick',folder:'Props',material:props}));
   await assert.rejects(asset('material',{name:'Escaped',folder:'../Config',material:props}));
-  await assert.rejects(asset('updateMaterial',{id:mat.id,material:{preset:'brick',tint:[1,2,0]}}),/out of range/);
+  await assert.rejects(asset('updateMaterial',{id:mat.id,material:{preset:'brick',tint:[1,2,0]}}),/retired/);
   assert.deepEqual((await asset('resolve',{id:mat.id})).material,props);
   const modified={preset:'steel',tint:[.75,.5,.25]};
-  await asset('updateMaterial',{id:mat.id,material:modified});
+  assert.equal((await legacyDescriptor(project,asset,mat.path,modified)).id,mat.id);
   const renamed=await asset('rename',{path:mat.path,name:'Metal.stratummaterial'});
   assert.equal(renamed.find(item=>item.path==='Props/Metal.stratummaterial').id,mat.id);
   assert.deepEqual((await asset('resolve',{id:mat.id})).material,modified);
@@ -101,7 +104,7 @@ async function run(){
   const texture=(await asset('importTexture',{folder:'Props',source:png})).find(item=>item.path==='Props/Stage12-Albedo.stratumtexture');
   assert.ok(texture&&!texture.error&&texture.kind==='texture');
   assert.equal(texture.bytes,20+128*128*4);
-  assert.deepEqual(texture.texture,{width:128,height:128,format:1});
+  assert.deepEqual(texture.texture,expectedTexture(128,128,1));
   const original=fs.readFileSync(path.join(project.root,'Content',texture.path));
   assertAlbedoFixture(original,'PNG',4);
   assert.equal((await asset('textureThumbnail',{id:texture.id})).length,64*64*6);
@@ -119,19 +122,32 @@ async function run(){
   for(let i=0;i<6;i++)tga.set(i<3?[30,20,10,64]:[70,60,50,200],18+4*i);
   const tgaPath=path.join(root,'Data.tga');fs.writeFileSync(tgaPath,tga);
   const data=(await asset('importTexture',{folder:'Copies',source:tgaPath,linear:true})).find(item=>item.path==='Copies/Data.stratumtexture');
-  assert.deepEqual(data.texture,{width:3,height:2,format:2});
+  assert.deepEqual(data.texture,expectedTexture(3,2,2));
   const dataPath=path.join(project.root,'Content',data.path),dataBytes=fs.readFileSync(dataPath);
   assert.deepEqual(Array.from(dataBytes.subarray(20,24)),[50,60,70,200]);
   assert.deepEqual(Array.from(dataBytes.subarray(32,36)),[10,20,30,64]);
+  const edited={...defaultSettings,mipmaps:0,filter:0,addressU:2,addressV:0,flipGreen:1,anisotropy:4};
+  const rawPreview=await asset('inspectTexture',{id:data.id,mip:0,channel:0});assert.deepEqual([rawPreview.width,rawPreview.height],[3,2]);assert.equal(rawPreview.rgba,dataBytes.subarray(20).toString('hex'));
+  const alpha=await asset('inspectTexture',{id:data.id,mip:0,channel:4});assert.equal(alpha.rgba.slice(0,8),'c8c8c8ff');
+  const unsaved=await asset('inspectTexture',{id:data.id,settings:edited,format:2,mip:0,channel:0});assert.equal(unsaved.rgba.slice(0,8),'32c346c8');assert.deepEqual(fs.readFileSync(dataPath),dataBytes,'Inspection must not modify original');
+  const saved=(await asset('updateTextureSettings',{id:data.id,settings:edited,format:2})).find(x=>x.id===data.id);assert.deepEqual(saved.texture.settings,edited);assert.equal(saved.texture.mipLevels,1);assert.equal(saved.texture.estimatedBytes,24);
+  const v3=fs.readFileSync(dataPath);assert.equal(v3.toString('ascii',0,8),'STRTEX03');assert.deepEqual(v3.subarray(48),dataBytes.subarray(20));
+  await assert.rejects(asset('inspectTexture',{id:data.id,mip:1,channel:0}),/mip/i);
+  await assert.rejects(asset('updateTextureSettings',{id:data.id,settings:{...edited,maxSize:3},format:2}),/settings/i);assert.deepEqual(fs.readFileSync(dataPath),v3);
+  const same=(await asset('reimportTexture',{id:data.id,source:tgaPath})).find(x=>x.id===data.id);assert.deepEqual(same.texture.settings,edited);
+  assert.equal((await asset('inspectTexture',{id:data.id,mip:0,channel:0})).rgba,unsaved.rgba);
+  // Revert and reimport to v2 before exercising original fixture assertions.
+  await asset('updateTextureSettings',{id:data.id,settings:defaultSettings,format:2});await asset('reimportTexture',{id:data.id,source:tgaPath});assert.deepEqual(fs.readFileSync(dataPath),dataBytes);
+  console.log('PASS non-destructive Texture v3 settings, RGBA/Alpha preview, Flip Green, invalid settings and stable reimport');
   await assert.rejects(asset('reimportTexture',{id:data.id,source:badImage}));
   assert.deepEqual(fs.readFileSync(dataPath),dataBytes);
   const refreshed=(await asset('reimportTexture',{id:data.id,source:png})).find(item=>item.id===data.id);
-  assert.equal(refreshed.path,data.path);assert.deepEqual(refreshed.texture,{width:128,height:128,format:2});
+  assert.equal(refreshed.path,data.path);assert.deepEqual(refreshed.texture,expectedTexture(128,128,2));
 
   const hdrPath=path.join(root,'Radiance.hdr');
   fs.writeFileSync(hdrPath,Buffer.concat([Buffer.from('#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 2\n'),Buffer.from([128,0,0,130,0,128,0,130])]));
   const hdr=(await asset('importTexture',{folder:'Copies',source:hdrPath})).find(item=>item.path==='Copies/Radiance.stratumtexture');
-  assert.deepEqual(hdr.texture,{width:2,height:1,format:3});
+  assert.deepEqual(hdr.texture,expectedTexture(2,1,3));
   const hdrBytes=fs.readFileSync(path.join(project.root,'Content',hdr.path));
   assert.ok(Math.abs(hdrBytes.readUInt16LE(20)-0x4000)<=4,'HDR components above one must survive import');
 
@@ -148,38 +164,135 @@ async function run(){
   compressed.writeUInt32LE(0x1000,108);compressed.writeUInt16LE(0xf800,128);compressed.writeUInt16LE(0x07e0,130);
   const ddsPath=path.join(root,'Compressed.dds');fs.writeFileSync(ddsPath,compressed);
   const ddsAsset=(await asset('importTexture',{folder:'Copies',source:ddsPath})).find(item=>item.path==='Copies/Compressed.stratumtexture');
-  assert.deepEqual(ddsAsset.texture,{width:4,height:4,format:1});
+  assert.deepEqual(ddsAsset.texture,expectedTexture(4,4,1));
   const block=fs.readFileSync(path.join(project.root,'Content',ddsAsset.path)).subarray(20);
   for(let i=0;i<block.length;i+=4)assert.deepEqual(Array.from(block.subarray(i,i+4)),[255,0,0,255]);
   console.log('PASS DirectXTex rectangular Texture v2, straight alpha, linear data, stable-ID reimport and HDR values');
   console.log('PASS DirectXTex BMP and native decode of BC1-compressed DDS payload');
 
-  const exchangeGraph={version:1,nodes:[{id:'texture',type:'TextureSample',value:texture.id,x:0,y:0},
-    {id:'rough',type:'ScalarParameter',value:.5,x:0,y:100},{id:'out',type:'Output',value:null,x:200,y:0}],
-    links:[{from:'texture',to:'out',pin:'Base Color'},{from:'rough',to:'out',pin:'Roughness'}]};
-  const exchangeSource=(await asset('material',{name:'Exchange',folder:'Copies',graph:exchangeGraph})).find(item=>item.path==='Copies/Exchange.stratummaterial');
-  const exchangeFile=(await asset('exportMaterialX',{id:exchangeSource.id})).find(item=>item.path==='Copies/Exchange.mtlx');
-  const exchangePath=path.join(project.root,'Content',exchangeFile.path);
-  assert.match(fs.readFileSync(exchangePath,'utf8'),/\.\.\/Props\/Stage12-Albedo\.stratumtexture/);
-  await asset('rename',{path:exchangeFile.path,name:'Imported.mtlx'});
-  const exchanged=(await asset('importMaterialX',{id:exchangeFile.id})).find(item=>item.path==='Copies/Imported.stratummaterial');
-  const importedGraph=(await asset('resolve',{id:exchanged.id})).graph;
-  assert.equal(importedGraph.nodes.find(node=>node.id==='texture').value,texture.id);
-  assert.equal(importedGraph.nodes.find(node=>node.id==='rough').type,'ScalarParameter');
-  const exchangeShader=await asset('compileShaderGraph',{graph:importedGraph});
-  assert.equal(exchangeShader.shader.generator,'MaterialX');
-  const escaped=path.join(project.root,'Content','Copies','Escape.mtlx');
-  fs.writeFileSync(escaped,fs.readFileSync(path.join(project.root,'Content','Copies','Imported.mtlx'),'utf8').replace('../Props/','../../Props/'));
-  const escapeAsset=(await asset('list')).find(item=>item.path==='Copies/Escape.mtlx');
-  await assert.rejects(asset('importMaterialX',{id:escapeAsset.id}),/escapes Project Content/);
-  console.log('PASS MaterialX native asset round-trip, stable relative texture reference and traversal rejection');
-  const importedMaterial=(await asset('material',{name:'ImageMaterial',material:{preset:'none',tint:[1,1,1],texture:texture.id}})).find(item=>item.path==='ImageMaterial.stratummaterial');
+  // Native MaterialX documents, real upstream ShaderGen and stable registry IDs.
+  const createdMX=await client.action('createMaterialX',{folder:'Props'});
+  const mxAsset=createdMX.items.find(x=>x.id===createdMX.id);
+  assert.equal(mxAsset.kind,'materialx');assert.equal(mxAsset.path,'Props/NewMaterial.mtlx');
+  const secondMX=await asset('createMaterialX',{folder:'Props'});assert.notEqual(secondMX.id,createdMX.id);
+  assert.equal(secondMX.items.find(x=>x.id===secondMX.id).path,'Props/NewMaterial_1.mtlx');
+  await assert.rejects(asset('createMaterialX',{folder:'../Config'}),/Invalid asset path/);
+  const catalog=await asset('materialxCatalog',{offset:0,count:16});assert.ok(catalog.total>100);assert.equal(catalog.items.length,16);
+  const renamedMX=await asset('rename',{path:mxAsset.path,name:'StandardSurface.mtlx'});assert.equal(renamedMX.find(x=>x.id===mxAsset.id).path,'Props/StandardSurface.mtlx');
+  await assert.rejects(asset('rename',{path:'Props/StandardSurface.mtlx',name:'StandardSurface.txt'}),/retain .mtlx/);
+  const document=await asset('materialxRead',{id:mxAsset.id});assert.equal(document.nodeCount,2);assert.match(document.xml,/standard_surface/);
+  const normalCopy=(await asset('copy',{path:data.path,folder:'Props'})).find(x=>x.path==='Props/Data.stratumtexture');
+  assert.ok(normalCopy&&normalCopy.id!==data.id);
+  const authored=`<materialx version="1.39">
+   <image name="base_tex" type="color3"><input name="file" type="filename" value="${texture.id}"/></image>
+   <image name="rough_tex" type="float"><input name="file" type="filename" value="${data.id}"/></image>
+   <image name="normal_tex" type="vector3"><input name="file" type="filename" value="${normalCopy.id}"/></image>
+   <normalmap name="normal_map" type="vector3"><input name="in" type="vector3" nodename="normal_tex"/><input name="scale" type="float" value="0.8"/></normalmap>
+   <standard_surface name="surface" type="surfaceshader"><input name="base_color" type="color3" nodename="base_tex"/><input name="specular_roughness" type="float" nodename="rough_tex"/><input name="normal" type="vector3" nodename="normal_map"/></standard_surface>
+   <surfacematerial name="material" type="material"><input name="surfaceshader" type="surfaceshader" nodename="surface"/></surfacematerial></materialx>`;
+  const sceneBeforeMX=await world('export');
+  const savedMX=await asset('materialxSave',{id:mxAsset.id,expectedXml:document.originalXml,xml:authored});assert.equal(savedMX.id,mxAsset.id);
+  const reopenedMX=await asset('materialxRead',{id:mxAsset.id});assert.deepEqual(reopenedMX.textures,[texture.id,data.id,normalCopy.id].sort());
+  const mxReport=await asset('materialxGenerate',{id:mxAsset.id});assert.equal(mxReport.execution,'not-executed');
+  for(const backend of ['openGL','vulkan']){
+   const report=mxReport[backend],ports=report.fragmentInterface.uniforms.flatMap(x=>x.ports);
+   for(const [variable,id] of [['base_tex_file',texture.id],['rough_tex_file',data.id],['normal_tex_file',normalCopy.id]])assert.ok(ports.some(p=>p.variable===variable&&p.type==='filename'&&p.value===id));
+   assert.match(report.fragment,/mx_normalmap/);
+  }
+  // Render upstream ShaderGen, not a descriptor. Solid maps isolate each independent input.
+  function solidTga(name,rgb){
+   const bytes=Buffer.alloc(18+4*4*4);bytes[2]=2;bytes.writeUInt16LE(4,12);bytes.writeUInt16LE(4,14);bytes[16]=32;bytes[17]=0x28;
+   for(let i=18;i<bytes.length;i+=4)bytes.set([rgb[2],rgb[1],rgb[0],255],i);
+   const file=path.join(root,name+'.tga');fs.writeFileSync(file,bytes);return file;
+  }
+  const mapNames=['MX-Color','MX-Roughness','MX-Normal'];
+  const mapColors=[[220,30,10],[120,120,120],[128,128,255]];
+  const mapIds=[];
+  for(let i=0;i<mapNames.length;i++){
+   const source=solidTga(mapNames[i],mapColors[i]);
+   const imported=(await asset('importTexture',{folder:'Copies',source,linear:i!==0})).find(x=>x.path==='Copies/'+mapNames[i]+'.stratumtexture');
+   assert.ok(imported&&!imported.error);mapIds.push(imported.id);
+  }
+  const renderDoc=await asset('materialxRead',{id:secondMX.id});
+  const renderXml=authored.replace(texture.id,mapIds[0]).replace(data.id,mapIds[1]).replace(normalCopy.id,mapIds[2]).replace('<input name="normal" type="vector3" nodename="normal_map"/>','<input name="normal" type="vector3" nodename="normal_map"/><input name="metalness" type="float" value="0.7"/>');
+  await asset('materialxSave',{id:secondMX.id,expectedXml:renderDoc.originalXml,xml:renderXml});
+  const baselineScene=digest(await frame());
+  async function mxPreview(primitive='sphere',camera){
+   const out=await b.request('materialThumbnail',{primitive,materialx:secondMX.id,...(camera?{camera}:{})});
+   assert.equal(out.execution,'materialx');assert.equal(out.backend,'OpenGL');assert.equal(out.width,192);assert.equal(out.height,192);
+   const pixels=Buffer.from(out.url.split(',')[1],'base64');assert.equal(pixels.readUInt32LE(18),192);assert.equal(pixels.length,54+192*192*3);
+   return {pixels,compiled:out.compiled};
+  }
+  function pixelDiff(a,b){let count=0;for(let i=54;i<a.length;i+=3)if(Math.max(Math.abs(a[i]-b[i]),Math.abs(a[i+1]-b[i+1]),Math.abs(a[i+2]-b[i+2]))>=3)count++;return count;}
+  const firstMX=await mxPreview();assert.equal(firstMX.compiled,1);
+  const center=54+3*(96*192+96);assert.ok(firstMX.pixels[center+2]>firstMX.pixels[center]+15,'Red albedo should dominate the center');
+  const repeatMX=await mxPreview();assert.equal(repeatMX.compiled,0);assert.deepEqual(repeatMX.pixels,firstMX.pixels);
+  let previous=firstMX.pixels;const changes=[];
+  for(const [i,rgb,min] of [[0,[10,30,220],200],[1,[245,245,245],20],[2,[220,128,200],200]]){
+   const source=solidTga(mapNames[i],rgb);await asset('reimportTexture',{id:mapIds[i],source});
+   const next=await mxPreview();assert.equal(next.compiled,0,'Texture reimport must not relink program');
+   const diff=pixelDiff(previous,next.pixels);assert.ok(diff>min,`MaterialX map ${i} changed only ${diff} pixels`);changes.push(diff);
+   if(i===0)assert.ok(next.pixels[center]>next.pixels[center+2]+15,'Blue albedo should dominate the center');
+   previous=next.pixels;
+  }
+  const mxCube=await mxPreview('cube'),mxPlane=await mxPreview('plane');assert.ok(pixelDiff(mxCube.pixels,mxPlane.pixels)>200);assert.equal(mxCube.compiled,0);assert.equal(mxPlane.compiled,0);
+  const rotated=await mxPreview('cube',{yaw:-90,pitch:30,distance:350,panX:0,panY:0,lightYaw:-130,background:.03});assert.equal(rotated.compiled,0);assert.ok(pixelDiff(mxCube.pixels,rotated.pixels)>200);
+  await assert.rejects(b.request('materialThumbnail',{primitive:'cube',materialx:secondMX.id,fragment:'void main(){}'}),/MaterialX asset ID/);
+  await assert.rejects(b.request('materialThumbnail',{primitive:'cube',materialx:'invalid'}));
+  assert.deepEqual((await mxPreview('cube')).pixels,mxCube.pixels,'Rejected calls must not corrupt active preview');
+  assert.equal(digest(await frame()),baselineScene,'MaterialX preview must not mutate legacy scene rendering');
+  assert.deepEqual(await world('export'),sceneBeforeMX);
+  console.log('PASS native MaterialX OpenGL ShaderGen, independent map pixel changes, camera, cache, rejection and World isolation',changes);
+  // No direct illumination on the +X face with a light pointing toward -X.
+  // A diffuse-only, non-emissive surface must receive light from the HDR environment.
+  const iblXml=`<materialx version="1.39"><standard_surface name="surface" type="surfaceshader"><input name="base_color" type="color3" value="0.6, 0.6, 0.6"/><input name="specular" type="float" value="0"/><input name="metalness" type="float" value="0"/></standard_surface><surfacematerial name="material" type="material"><input name="surfaceshader" type="surfaceshader" nodename="surface"/></surfacematerial></materialx>`;
+  const previousIBLDoc=await asset('materialxRead',{id:secondMX.id});
+  await asset('materialxSave',{id:secondMX.id,expectedXml:previousIBLDoc.originalXml,xml:iblXml});
+  const ibl=await mxPreview('cube',{yaw:0,pitch:0,distance:350,panX:0,panY:0,lightYaw:180,background:0});
+  const iblRGB=[ibl.pixels[center+2],ibl.pixels[center+1],ibl.pixels[center]];
+  assert.ok(Math.min(...iblRGB)>25,`MaterialX indirect diffuse lighting missing: ${iblRGB}`);
+  const metallicIBL=iblXml.replace('name="metalness" type="float" value="0"','name="metalness" type="float" value="1"').replace('name="specular" type="float" value="0"','name="specular" type="float" value="1"');
+  const diffuseIBLDoc=await asset('materialxRead',{id:secondMX.id});
+  await asset('materialxSave',{id:secondMX.id,expectedXml:diffuseIBLDoc.originalXml,xml:metallicIBL});
+  const metalIBL=await mxPreview('cube',{yaw:0,pitch:0,distance:350,panX:0,panY:0,lightYaw:180,background:0});
+  const metalRGB=[metalIBL.pixels[center+2],metalIBL.pixels[center+1],metalIBL.pixels[center]];
+  assert.ok(Math.min(...metalRGB)>25&&pixelDiff(ibl.pixels,metalIBL.pixels)>100,`MaterialX metallic environment response missing: ${metalRGB}`);
+  console.log('PASS MaterialX OpenGL HDR specular environment on face without direct light',metalRGB);
+  const currentIBLDoc=await asset('materialxRead',{id:secondMX.id});
+  await asset('materialxSave',{id:secondMX.id,expectedXml:currentIBLDoc.originalXml,xml:previousIBLDoc.originalXml});
+  console.log('PASS MaterialX OpenGL HDR diffuse irradiance on face without direct light',iblRGB);
+
+  const mxPath=path.join(project.root,'Content','Props','StandardSurface.mtlx');
+  const mxBytes=fs.readFileSync(mxPath,'utf8');
+  await assert.rejects(asset('materialxSave',{id:mxAsset.id,expectedXml:document.originalXml,xml:authored}),/changed on disk/);
+  await assert.rejects(asset('materialxSave',{id:mxAsset.id,expectedXml:mxBytes,xml:authored.replace(texture.id,'../secret.png')}),/texture asset ID/);
+  await assert.rejects(asset('materialxSave',{id:mxAsset.id,expectedXml:mxBytes,xml:authored.replace(texture.id,other.id+':1')}),/another project/);
+  assert.equal(fs.readFileSync(mxPath,'utf8'),mxBytes);assert.deepEqual(await world('export'),sceneBeforeMX);
+  const movedMX=await asset('move',{path:'Props/StandardSurface.mtlx',folder:'Copies'});assert.equal(movedMX.find(x=>x.id===mxAsset.id).path,'Copies/StandardSurface.mtlx');
+  assert.equal((await asset('materialxRead',{id:mxAsset.id})).originalXml,mxBytes);
+  console.log('PASS native MaterialX asset create/list/rename/move, XML round-trip, independent textures, ShaderGen and atomic rejection');
+
+  // Native authoring endpoints from the retired compiler must not mutate resources.
+  const legacyGraph={version:1,nodes:[{id:'out',type:'Output',x:0,y:0,value:null}],links:[]};
+  for(const command of ['compileMaterialGraph','compileShaderGraph','importMaterialX','exportMaterialX'])
+   await assert.rejects(asset(command,{graph:legacyGraph}),/Legacy graph authoring retired/);
+  await assert.rejects(asset('material',{name:'Retired',graph:legacyGraph}),/Legacy graph authoring retired/);
+  const legacyMaterialPath=path.join(project.root,'Content','Copies','Legacy.stratummaterial');
+  const legacyMaterialBytes=JSON.stringify({format:'StratumMaterial',version:2,material:{preset:'none',tint:[1,1,1],texture:texture.id},graph:legacyGraph});
+  fs.writeFileSync(legacyMaterialPath,legacyMaterialBytes);
+  const legacyMaterial=(await asset('list')).find(x=>x.path==='Copies/Legacy.stratummaterial');
+  assert.equal(legacyMaterial.legacyGraphRetired,true);
+  assert.equal((await asset('resolve',{id:legacyMaterial.id})).legacyGraphRetired,true);
+  await assert.rejects(asset('updateMaterial',{id:legacyMaterial.id,material:{preset:'none',tint:[0,0,0]}}),/retired/);
+  assert.equal(fs.readFileSync(legacyMaterialPath,'utf8'),legacyMaterialBytes);
+  console.log('PASS retired graph endpoints, read-only v2 compatibility and byte preservation');
+  const importedMaterial=await legacyDescriptor(project,asset,'ImageMaterial.stratummaterial',{preset:'none',tint:[1,1,1],texture:texture.id},{create:true});
   const currentId=reloaded.entities[0].id;
   const stableMeshId=reloaded.entities[0].stableId;
   assert.ok(Number.isSafeInteger(stableMeshId)&&stableMeshId>0);
   // Same preset and tint as the textured material, so a procedural material
   // or tint change alone cannot satisfy the rendered-pixel assertion.
-  const control=(await asset('material',{name:'ImageControl',material:{preset:'none',tint:[1,1,1]}})).find(item=>item.path==='ImageControl.stratummaterial');
+  const control=await legacyDescriptor(project,asset,'ImageControl.stratummaterial',{preset:'none',tint:[1,1,1]},{create:true});
   await client.action('assign',{id:control.id,entity:currentId});
   const beforeImported=await frame();assert.equal(beforeImported.stats.errors,0);
   await client.action('assign',{id:importedMaterial.id,entity:currentId});
@@ -195,17 +308,24 @@ async function run(){
   const cyanBytes=fs.readFileSync(path.join(project.root,'Content',cyan.path));
   assert.equal(cyanBytes.length,20+256*256*4);assert.equal(cyanBytes.toString('ascii',0,8),'STRTEX02');
   for(let i=20;i<cyanBytes.length;i+=4)assert.ok(Math.abs(cyanBytes[i]-30)<=4&&Math.abs(cyanBytes[i+1]-200)<=4&&Math.abs(cyanBytes[i+2]-190)<=4&&cyanBytes[i+3]===255,'Cyan fixture RGBA mismatch');
-  const cyanMaterial=(await asset('material',{name:'CyanMaterial',material:{preset:'none',tint:[1,1,1],texture:cyan.id}})).find(item=>item.path==='CyanMaterial.stratummaterial');
+  const cyanMaterial=await legacyDescriptor(project,asset,'CyanMaterial.stratummaterial',{preset:'none',tint:[1,1,1],texture:cyan.id},{create:true});
   await client.action('assign',{id:cyanMaterial.id,entity:currentId});
   const withCyan=await frame();assert.equal(withCyan.stats.errors,0);
   assert.notEqual(digest(withCyan),digest(withImported),'Two different imported albedos must produce different actual GPU pixels');
   assert.notEqual(digest(withCyan),digest(beforeImported),'Cyan albedo must differ from untextured control');
   fs.writeFileSync(path.join(project.root,'Content','Copies','Legacy.stratumtexture'),Buffer.concat([Buffer.from('STRTEX01'),cyanBytes.subarray(20)]));
   const legacy=(await asset('list')).find(item=>item.path==='Copies/Legacy.stratumtexture');
-  assert.deepEqual(legacy.texture,{width:256,height:256,format:1});
+  assert.deepEqual(legacy.texture,expectedTexture(256,256,1));
   assert.equal(await asset('textureThumbnail',{id:legacy.id}),await asset('textureThumbnail',{id:cyan.id}));
   await world('undo');assert.equal(digest(await frame()),digest(withImported));
   const beforeReimportWorld=await world('get');
+  const custom={...defaultSettings,maxSize:32,mipmaps:0,filter:0,addressU:2,addressV:0,flipGreen:1};
+  const limited=(await asset('updateTextureSettings',{id:texture.id,settings:custom,format:2})).find(x=>x.id===texture.id);
+  assert.deepEqual([limited.texture.gpuWidth,limited.texture.gpuHeight,limited.texture.mipLevels],[32,32,1]);
+  const changedSettingsFrame=await frame();assert.equal(changedSettingsFrame.stats.errors,0);assert.notEqual(digest(changedSettingsFrame),digest(withImported),'Texture settings must change linked GPU pixels');
+  await asset('updateTextureSettings',{id:texture.id,settings:defaultSettings,format:1});assert.equal(digest(await frame()),digest(withImported),'Restored texture settings must restore pixels');
+  assert.deepEqual(await world('get'),beforeReimportWorld);
+  console.log('PASS native OpenGL texture settings, resized data, linked pixels, restore and World isolation');
   await asset('reimportTexture',{id:texture.id,source:cyanPath});
   assert.equal(digest(await frame()),digest(withCyan),'Reimport must refresh the GPU resource used by an existing assignment');
   await asset('reimportTexture',{id:texture.id,source:png});
@@ -236,97 +356,31 @@ async function run(){
   assert.equal(restoredTexture.id,texture.id,'Restoring the same asset path preserves its tombstone ID');
   assert.equal(digest(await frame()),digest(withImported),'Restoring resource invalidates the negative texture cache');
   console.log('PASS PNG/JPEG import, native albedo pixels, texture ID, undo/redo, rename, reload and missing fallback');
-  // A real graph asset must produce the same GPU pixels as its legacy equivalent.
-  const graph={version:1,nodes:[{id:'sample',type:'TextureSample',x:0,y:0,value:texture.id},{id:'output',type:'Output',x:300,y:0,value:null}],links:[{from:'sample',to:'output',pin:'Base Color'}]};
-  assert.deepEqual(await asset('compileMaterialGraph',{graph}),{preset:'none',tint:[1,1,1],texture:texture.id});
-  const shaderReport=await asset('compileShaderGraph',{graph});
-  assert.deepEqual(shaderReport.material,{preset:'none',tint:[1,1,1],texture:texture.id});
-  assert.equal(shaderReport.shader.version,1);assert.equal(shaderReport.shader.instructionCount,1);
-  assert.deepEqual(shaderReport.shader.bindings,[{binding:0,kind:'texture',id:texture.id}]);
-  assert.match(shaderReport.shader.openGL,/layout\(binding = 0\) uniform sampler2D/);
-  assert.match(shaderReport.shader.vulkan,/layout\(set = 0, binding = 0\) uniform sampler2D/);
-  const movedShaderGraph=structuredClone(graph);movedShaderGraph.nodes[0].x=900;
-  assert.deepEqual(await asset('compileShaderGraph',{graph:movedShaderGraph}),shaderReport);
-  const unsupportedShaderGraph=structuredClone(graph);unsupportedShaderGraph.links[0].pin='Normal';
-  await assert.rejects(asset('compileShaderGraph',{graph:unsupportedShaderGraph}),/input pin/);
-  console.log('PASS native typed shader IR, OpenGL/Vulkan source, binding manifest and deterministic layout-independent compilation');
-
-  const graphAsset=(await asset('material',{name:'GraphMaterial',graph})).find(a=>a.path==='GraphMaterial.stratummaterial');
-  assert.deepEqual((await asset('resolve',{id:graphAsset.id})).graph,graph);
-  const beforeStaleAssign=await world('get');
-  await assert.rejects(client.action('assign',{id:graphAsset.id,entity:currentId}),/Unknown or stale entity handle/);
-  assert.deepEqual(await world('get'),beforeStaleAssign,'Rejected stale assignment must not change World');
-  const shaderStatsBefore=await b.request("graphShaderStats");
-  assert.equal(shaderStatsBefore.backend,"OpenGL");
-  const graphAssigned=await client.action('assign',{id:graphAsset.id,entity:reopenedId});
-  assert.equal(graphAssigned.entities.find(e=>e.id===reopenedId).components.mesh.texture,texture.id);
+  // Read-only legacy v2 material retains the saved descriptor and stable ID.
+  await assert.rejects(client.action('assign',{id:legacyMaterial.id,entity:currentId}),/Unknown or stale entity handle/);
+  await client.action('assign',{id:legacyMaterial.id,entity:reopenedId});
   assert.equal(digest(await frame()),digest(withImported));
-  const shaderStatsAssigned=await b.request("graphShaderStats");assert.ok(shaderStatsAssigned.compiled>shaderStatsBefore.compiled&&shaderStatsAssigned.draws>shaderStatsBefore.draws,"Scene must execute generated GLSL, not the descriptor");
-  assert.equal(shaderStatsAssigned.failures,0);
-  const badGraph={...graph,links:[{from:'sample',to:'output',pin:'Metallic'}]};
-  await assert.rejects(asset('updateMaterial',{id:graphAsset.id,graph:badGraph}),/input pin/);
-  assert.deepEqual((await asset('resolve',{id:graphAsset.id})).graph,graph);
-  const beforeGraphSave=await world('get');
-  const changedGraph=structuredClone(graph);changedGraph.nodes[0].value=cyan.id;
-  await asset('updateMaterial',{id:graphAsset.id,graph:changedGraph});
-  assert.deepEqual((await asset('resolve',{id:graphAsset.id})).graph,changedGraph);
-  const graphUpdated=await world('get');
-  assert.equal(graphUpdated.entities.find(e=>e.id===reopenedId).components.mesh.materialAsset,graphAsset.id);
-  assert.deepEqual(graphUpdated,beforeGraphSave,'Saving the asset must not modify or dirty the level');
-  assert.equal(digest(await frame()),digest(withCyan),'Saving the graph must refresh an existing assignment without reassigning');
-  await asset('rename',{path:graphAsset.path,name:'RenamedGraph.stratummaterial'});
-  assert.equal(digest(await frame()),digest(withCyan),'Renaming a linked material preserves the assignment');
-  await asset('updateMaterial',{id:graphAsset.id,graph});
-  assert.equal(digest(await frame()),digest(withImported),'Updating linked graph back must refresh pixels');
-  await asset('updateMaterial',{id:graphAsset.id,graph:changedGraph});
+  const linkedBefore=await world('get');
+  await asset('rename',{path:legacyMaterial.path,name:'RenamedLegacy.stratummaterial'});
+  assert.equal(digest(await frame()),digest(withImported));
+  assert.deepEqual(await world('get'),linkedBefore);
+  await client.action('assign',{id:importedMaterial.id,entity:reopenedId});
+  const descriptorBefore=await world('get');
+  assert.equal((await legacyDescriptor(project,asset,importedMaterial.path,{preset:'none',tint:[1,1,1],texture:cyan.id})).id,importedMaterial.id);
   assert.equal(digest(await frame()),digest(withCyan));
-  const shaderStatsChanged=await b.request("graphShaderStats");
-  assert.equal(shaderStatsChanged.compiled,shaderStatsAssigned.compiled,"Texture IDs and renames must reuse the same generated program");assert.ok(shaderStatsChanged.hits>shaderStatsAssigned.hits);assert.ok(shaderStatsChanged.draws>shaderStatsAssigned.draws);
-  const multiplied=structuredClone(changedGraph);
-  multiplied.nodes.push({id:'factor',type:'Constant',x:0,y:180,value:.5},{id:'mul',type:'Multiply',x:150,y:0,value:null});
-  multiplied.links=[{from:'sample',to:'mul',pin:'A'},{from:'factor',to:'mul',pin:'B'},{from:'mul',to:'output',pin:'Base Color'}];
-  await asset('updateMaterial',{id:graphAsset.id,graph:multiplied});
-  assert.notEqual(digest(await frame()),digest(withCyan),'A changed expression must alter the linked scene pixels');
-  const expressionStats=await b.request("graphShaderStats");assert.ok(expressionStats.compiled>shaderStatsChanged.compiled&&expressionStats.draws>shaderStatsChanged.draws);assert.equal(expressionStats.failures,0);
-  assert.deepEqual(await world('get'),beforeGraphSave);
-  await asset('updateMaterial',{id:graphAsset.id,graph:changedGraph});assert.equal(digest(await frame()),digest(withCyan));
-  console.log('PASS saved graph refreshes an existing material assignment without scene edits');
+  assert.deepEqual(await world('get'),descriptorBefore);
+  console.log('PASS saved descriptor refresh and read-only legacy link without scene edits');
   const preview=async (material,primitive='sphere',camera)=>{
    const result=await b.request('materialThumbnail',{primitive,material,...(camera?{camera}:{})});
-   const {url}=require('../desktop/material-editor.cjs').validateMaterialPreview(result);assert.equal(result.backend,'OpenGL');
+   const {url}=require('./material-preview-contract.cjs').validateMaterialPreview(result);assert.equal(result.backend,'OpenGL');
    assert.ok(url.startsWith('data:image/bmp;base64,'));const bmp=Buffer.from(url.split(',')[1],'base64');
    assert.equal(bmp.toString('ascii',0,2),'BM');assert.equal(bmp.readUInt32LE(18),192);assert.equal(bmp.readUInt32LE(22),192);assert.equal(bmp.length,54+192*192*3);
    return require('node:crypto').createHash('sha256').update(bmp).digest('hex');
   };
-  const worldBeforePreview=await world('get');const imported=await asset('compileMaterialGraph',{graph});const tinted=await asset('compileMaterialGraph',{graph:changedGraph});
-  const graphPreview=async (g,primitive='sphere')=>{
-   const result=require('../desktop/material-editor.cjs').validateMaterialPreview(await b.request('materialThumbnail',{primitive,graph:g}));
-   assert.equal(result.execution,'graph');return require('node:crypto').createHash('sha256').update(Buffer.from(result.url.split(',')[1],'base64')).digest('hex');
-  };
-  const a=await graphPreview(graph),bGraph=await graphPreview(changedGraph);
-  assert.equal(a,await preview(imported));assert.equal(bGraph,await preview(tinted));assert.notEqual(a,bGraph);
-  const multipliedDescriptor=await asset('compileMaterialGraph',{graph:multiplied});
-  const multipliedPixels=await graphPreview(multiplied);assert.notEqual(multipliedPixels,bGraph);assert.equal(multipliedPixels,await preview(multipliedDescriptor));
-  const constantGraph={version:1,nodes:[{id:'c',type:'VectorParameter',x:0,y:0,value:[1,0,0]},{id:'out',type:'Output',x:250,y:0,value:null}],links:[{from:'c',to:'out',pin:'Base Color'}]};
-  const red=await graphPreview(constantGraph);assert.equal(red,await preview({preset:'none',tint:[1,0,0]}));
-  constantGraph.nodes[0].value=[0,0,1];assert.notEqual(await graphPreview(constantGraph),red);assert.equal(await graphPreview(constantGraph),await preview({preset:'none',tint:[0,0,1]}));
-  const beforeReuse=await b.request("graphShaderStats");constantGraph.nodes[0].x=345;await graphPreview(constantGraph);
-  const afterReuse=await b.request("graphShaderStats");assert.equal(afterReuse.compiled,beforeReuse.compiled);assert.ok(afterReuse.draws>beforeReuse.draws&&afterReuse.hits>beforeReuse.hits);assert.equal(afterReuse.failures,0);assert.ok(afterReuse.live<=64);
-  await assert.rejects(graphPreview(badGraph),/input pin/);
-  console.log('PASS native OpenGL generated graph draws, actual pixels, semantic program cache and invalid graph rejection',JSON.stringify(afterReuse));
-  const {pbrGraph,verifyPbrPreview,packedPbrGraph,verifyPackedPbrPreview}=require('./pbr-preview-qa.cjs');
-  const pbrCamera={yaw:-130,pitch:32,distance:350,panX:0,panY:0,lightYaw:-140,background:.03};
-  await verifyPbrPreview(args=>b.request('materialThumbnail',args),'OpenGL',192,pbrCamera);
-  await verifyPackedPbrPreview(args=>b.request('materialThumbnail',args),'OpenGL',texture.id,cyan.id,pbrCamera);
-  await asset('updateMaterial',{id:graphAsset.id,graph:packedPbrGraph(texture.id,cyan.id,'r')});
-  const beforeChannelChange=digest(await frame());
-  await asset('updateMaterial',{id:graphAsset.id,graph:packedPbrGraph(texture.id,cyan.id,'g')});
-  assert.notEqual(digest(await frame()),beforeChannelChange,'A channel on a second texture must update a linked object');
-  const pbrScene=pbrGraph();await asset('updateMaterial',{id:graphAsset.id,graph:pbrScene});const pbrBefore=digest(await frame());
-  const pbrEmissive=pbrGraph({'Emissive Color':[.8,0,0]});await asset('updateMaterial',{id:graphAsset.id,graph:pbrEmissive});assert.notEqual(digest(await frame()),pbrBefore,'PBR saved emission must change linked cube');
-  assert.deepEqual(await world('get'),beforeGraphSave);assert.deepEqual((await asset('resolve',{id:graphAsset.id})).graph,pbrEmissive);
-  await asset('updateMaterial',{id:graphAsset.id,graph:changedGraph});assert.equal(digest(await frame()),digest(withCyan));
-  console.log('PASS PBR linked asset save, graph persistence and restoration without scene changes');
+  const worldBeforePreview=await world('get');
+  const imported={preset:'none',tint:[1,1,1],texture:texture.id};
+  const tinted={preset:'none',tint:[1,1,1],texture:cyan.id};
+  await assert.rejects(b.request('materialThumbnail',{primitive:'cube',graph:legacyGraph}),/Legacy graph authoring retired/);
   const sampleA=await preview(imported),sampleB=await preview(tinted);assert.notEqual(sampleA,sampleB,'Material editor previews must sample actual different texture pixels');
   assert.notEqual(await preview(imported,'cube'),sampleA,'Native preview shape must alter image');
   assert.notEqual(await preview({preset:'none',tint:[1,0,0]}),await preview({preset:'none',tint:[0,0,1]}),'Native preview honors tint');
@@ -338,30 +392,72 @@ async function run(){
   assert.notEqual(await preview(imported,'cube',{...camera,background:.2}),cameraA,'Background must change rendered native pixels');
   await assert.rejects(preview(imported,'cube',{...camera,pitch:90}),/Render material view/);
   assert.deepEqual(await world('get'),worldBeforePreview);assert.equal(digest(await frame()),digest(withCyan),'Material preview must not change level');
-  console.log('PASS graph material native compile, asset roundtrip, atomic rejection and actual OpenGL pixels');
   console.log('PASS native material preview texture, tint, shape and scene isolation');
-  // Independent temporary brush scene: saved graph updates must affect only
-  // the linked face, without changing the scene document or UV parameters.
-  const brushGraph=structuredClone(constantGraph);
-  const brushMat=(await asset('material',{name:'BrushGraphMaterial',graph:brushGraph})).find(x=>x.path==='BrushGraphMaterial.stratummaterial');
+  // Keep real Brush material link and UV isolation coverage using baseline descriptors.
+  const brushMat=await legacyDescriptor(project,asset,'BrushDescriptor.stratummaterial',{preset:'none',tint:[0,0,1]},{create:true});
   assert.ok(brushMat&&!brushMat.error);
   await world('clear');
-  const graphBrush=(await world('create',{name:'Graph brush',components:{brush:{primitive:'box',size:[180,180,180],segments:16,operation:'add'}}})).affected;
-  await world('brushSurface',{id:graphBrush,face:1,surface:{preset:'none',tint:[0,0,1],repeat:[2,3],offset:[.2,.3],rotation:20,materialAsset:brushMat.id}});
-  const brushBefore=await world('export'),beforeBrushDraws=await b.request('graphShaderStats');
-  const brushBlue=await frame();assert.ok((await b.request('graphShaderStats')).draws>beforeBrushDraws.draws,'Linked Brush face must execute graph');
-  brushGraph.nodes[0].value=[1,0,0];await asset('updateMaterial',{id:brushMat.id,graph:brushGraph});
+  const brushId=(await world('create',{name:'Descriptor brush',components:{brush:{primitive:'box',size:[180,180,180],segments:16,operation:'add'}}})).affected;
+  await world('brushSurface',{id:brushId,face:1,surface:{preset:'none',tint:[0,0,1],repeat:[2,3],offset:[.2,.3],rotation:20,materialAsset:brushMat.id}});
+  const brushBefore=await world('export');const brushBlue=await frame();
+  assert.equal((await legacyDescriptor(project,asset,brushMat.path,{preset:'none',tint:[1,0,0]})).id,brushMat.id);
   const brushRed=await frame();assert.notEqual(digest(brushBlue),digest(brushRed));assert.deepEqual(await world('export'),brushBefore,'Asset edit must not change level or UVs');
-  assert.equal(brushRed.stats.errors,0);assert.equal((await b.request('graphShaderStats')).failures,0);
-  console.log('PASS linked Brush graph material execution, saved refresh and UV isolation');
+  assert.equal(brushRed.stats.errors,0);
+  console.log('PASS linked Brush baseline material updates and UV isolation');
+
+  // MX.03c.1: actual Lit scene pixels, not the isolated Material Preview.
+  // Each map is changed independently, then the saved .mtlx is updated and
+  // the exact same World link is reused. No pixel checks count the checkerboard
+  // diagnostic as a successful MaterialX draw.
+  const rgbaDiff=(a,b)=>{const aa=Buffer.from(a.rgba,'base64'),bb=Buffer.from(b.rgba,'base64');assert.equal(aa.length,bb.length);let n=0;for(let i=0;i<aa.length;i+=4)if(Math.max(...[0,1,2].map(c=>Math.abs(aa[i+c]-bb[i+c])))>=3)n++;return n;};
+  const dominant=(f,channel)=>{const px=Buffer.from(f.rgba,'base64');let n=0;for(let i=0;i<px.length;i+=4)if(px[i+channel]>40&&px[i+channel]>px[i+(channel===0?2:0)]+20&&px[i+channel]>px[i+1]+20)n++;return n;};
+  for(let i=0;i<3;i++)await asset('reimportTexture',{id:mapIds[i],source:solidTga(mapNames[i],mapColors[i])});
+  await world('clear');
+  const mxSceneCube=(await world('create',{name:'MX Scene Cube',primitive:'cube'})).affected;
+  const baseLocal=(await world('get')).entities.find(e=>e.id===mxSceneCube).components.mesh;
+  const localPixels=await frame();
+  const assignedMX=await client.action('assign',{id:secondMX.id,entity:mxSceneCube});
+  assert.deepEqual(assignedMX.entities.find(e=>e.id===mxSceneCube).components.mesh,{...baseLocal,materialAsset:secondMX.id});
+  const sceneLinked=await world('export');const redScene=await frame();
+  assert.ok(dominant(redScene,0)>200,'MaterialX scene must actually render red, not diagnostic checkerboard');
+  assert.equal(digest(await frame()),digest(redScene));
+  let prevScene=redScene;const sceneChanges=[];
+  for(const [i,rgb,min] of [[0,[10,30,220],200],[1,[245,245,245],20],[2,[220,128,200],200]]){
+   await asset('reimportTexture',{id:mapIds[i],source:solidTga(mapNames[i],rgb)});
+   const next=await frame(),diff=rgbaDiff(prevScene,next);assert.ok(diff>min,`MaterialX scene map ${i}: only ${diff} pixels changed`);
+   if(i===0)assert.ok(dominant(next,2)>200,'MaterialX scene must actually render blue');
+   assert.equal(next.stats.errors,0);sceneChanges.push(diff);prevScene=next;
+   assert.deepEqual(await world('export'),sceneLinked,'Map reimport must not dirty World');
+  }
+  const linkedXml=(await asset('materialxRead',{id:secondMX.id})).originalXml;
+  // A different native Standard Surface expression, not a copied descriptor.
+  const changedXml=renderXml.replace('name="metalness" type="float" value="0.7"','name="metalness" type="float" value="0.0"');
+  assert.notEqual(changedXml,renderXml);
+  await asset('materialxSave',{id:secondMX.id,expectedXml:linkedXml,xml:changedXml});
+  const savedPixels=await frame();assert.ok(rgbaDiff(prevScene,savedPixels)>100,'Saved graph must update linked scene');
+  assert.deepEqual(await world('export'),sceneLinked);
+  await world('undo');assert.equal(digest(await frame()),digest(localPixels),'Undo restores local descriptor');
+  await world('redo');assert.equal(digest(await frame()),digest(savedPixels),'Redo restores current MaterialX');
+  const mxExport=await world('export');await world('load',{project:project.id,scene:mxExport.scene});
+  assert.equal(digest(await frame()),digest(savedPixels),'MaterialX link survives level reload');
+  assert.equal((await world('get')).entities[0].components.mesh.materialAsset,secondMX.id);
+  await world('clear');
+  const mxBrush=(await world('create',{name:'MX Brush',components:{brush:{primitive:'box',size:[180,180,180],segments:16,operation:'add'}}})).affected;
+  // Face 2 is visible from the test camera. Leave the other faces on their original materials.
+  await world('brushSurface',{id:mxBrush,face:2,surface:{preset:'none',tint:[.5,.5,.5],repeat:[2,3],offset:[.2,.3],rotation:20,materialAsset:secondMX.id}});
+  const mxBrushState=await world('export'),mxBrushBlue=await frame();assert.ok(dominant(mxBrushBlue,2)>200);
+  await asset('reimportTexture',{id:mapIds[0],source:solidTga(mapNames[0],[220,30,10])});
+  const mxBrushRed=await frame();assert.ok(dominant(mxBrushRed,0)>200&&rgbaDiff(mxBrushBlue,mxBrushRed)>200,'MaterialX Brush must sample the changed map');
+  assert.equal(mxBrushRed.stats.errors,0);assert.deepEqual(await world('export'),mxBrushState,'Brush UVs and asset links must stay unchanged');
+  console.log('PASS native MaterialX OpenGL World/Brush: independent maps, live save, undo/redo, level reload and UV isolation',sceneChanges,rgbaDiff(mxBrushBlue,mxBrushRed));
 
   const invalidFile=path.join(project.root,'Content','Broken.stratummaterial');
   fs.writeFileSync(invalidFile,'{"format":"StratumMaterial","version":2,"material":{}}');
   const invalidAsset=(await asset('list')).find(item=>item.path==='Broken.stratummaterial');
   assert.ok(invalidAsset.error);
-  await assert.rejects(asset('updateMaterial',{id:invalidAsset.id,material:props}),/format or version/);
+  await assert.rejects(asset('updateMaterial',{id:invalidAsset.id,material:props}),/retired/);
   assert.equal(fs.readFileSync(invalidFile,'utf8'),'{"format":"StratumMaterial","version":2,"material":{}}');
-  console.log('PASS material creation, atomic update, stable ID, native world assignment and undo/redo');
+  console.log('PASS retired authoring, legacy descriptor validation, stable ID, native world assignment and undo/redo');
   const bad=path.join(other.root,'Content','.stratum-assets.json');
   fs.writeFileSync(bad,'{"version":17}');
   const isolated=new Bridge(exe,[],{cwd:path.dirname(exe)});
@@ -380,10 +476,8 @@ async function run(){
    await gallery.request('world',{command:'load',args:{project:showcaseProject.id,scene:showcaseScene}});
    const pixels=await gallery.request('frame',{width:320,height:240,mode:'lit',ortho:false,
     camera:{eye:[-420,-540,305],target:[0,0,58],orthoHalfHeight:305},viewport:{up:[0,0,1],fov:51,showGrid:false}});
-   const resources=await gallery.request('graphShaderStats');
-   assert.ok(resources.compiled>=5&&resources.draws>=5&&resources.failures===0);
    assert.equal(pixels.stats.errors,0);assert.ok(new Set(pixels.rgba).size>96);
-   console.log('PASS Material Showcase load, five native graph programs, textured Brush and actual scene pixels');
+   console.log('PASS legacy Material Showcase loads in descriptor-only migration mode');
   }finally{await gallery.close();}
   console.log('PASS 1,000-file scan, reusable Brush descriptor and rejection of corrupt registry');
   console.log('PASS native asset identifiers, moves/copy/trash, project isolation, traversal/junction rejection and real GPU thumbnails');

@@ -1,0 +1,22 @@
+<!doctype html><meta charset="utf-8"><title>MaterialX surface authoring test</title><pre id="result">RUNNING</pre>
+<script type="module">
+import {readSurface,editSurface} from '../src/mx-surface.mjs';
+const check=(cond,msg)=>{if(!cond)throw Error(msg)};
+let xml='<materialx version="1.39"><standard_surface name="surface" type="surfaceshader"><input name="base_color" type="color3" value="0.75, 0.78, 0.82"/></standard_surface><surfacematerial name="material" type="material"><input name="surfaceshader" type="surfaceshader" nodename="surface"/></surfacematerial></materialx>';
+try{
+ check(readSurface(xml).base_color.value==='0.75, 0.78, 0.82','read existing input');
+ for(const [pin,id] of [['base_color','base-1'],['specular_roughness','rough-2'],['metalness','metal-3'],['normal','normal-4']])xml=editSurface(xml,pin,'map',id);
+ xml=editSurface(xml,'normal','strength','0.65');let state=readSurface(xml);
+ for(const [pin,id] of [['base_color','base-1'],['specular_roughness','rough-2'],['metalness','metal-3'],['normal','normal-4']])check(state[pin].texture===id,'independent '+pin);
+ check(state.normal.strength==='0.65','normal strength');
+ const doc=new DOMParser().parseFromString(xml,'application/xml');check(doc.querySelector('normalmap input[name="in"]').getAttribute('type')==='vector3','native normalmap input');
+ check(doc.querySelector('standard_surface input[name="specular_roughness"]').getAttribute('type')==='float','native roughness type');
+ for(let i=0;i<12;i++)xml=editSurface(xml,'specular_roughness','map','rough-'+i);
+ check(new DOMParser().parseFromString(xml,'application/xml').querySelectorAll('image').length===4,'owned node replacement does not leak nodes');
+ xml=editSurface(xml,'metalness','map','');xml=editSurface(xml,'metalness','value','0.7');check(readSurface(xml).metalness.value==='0.7','disconnect and set value');
+ xml=xml.replace('<standard_surface','<constant name="custom_scalar" type="float"><input name="value" type="float" value="0.5"/></constant><standard_surface').replace('name="metalness" type="float" value="0.7"','name="metalness" type="float" nodename="custom_scalar"');
+ check(readSurface(xml).metalness.custom,'custom graph recognised');xml=editSurface(xml,'metalness','map','metal-3');check(xml.includes('name="custom_scalar"'),'unowned graph preserved');
+ let rejected=false;try{editSurface(xml,'base','value','NaN')}catch{rejected=true}check(rejected,'invalid value rejected');
+ document.querySelector('#result').textContent='PASS — four independent maps, typed MaterialX nodes, normal strength, replacement, custom graph preservation';
+}catch(e){document.querySelector('#result').textContent='FAIL — '+e.stack;}
+</script>

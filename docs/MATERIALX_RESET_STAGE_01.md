@@ -1,0 +1,9 @@
+# MaterialX reset: stage 01 (legacy authoring retirement)
+
+Baseline: StratumEngine(3).zip + Completion Pack 01 + Hotfix 01. Pack 01 was accepted by the user. This stage intentionally stops old material authoring and removes the entire legacy Electron material editing window, graph widget, styles, workspace and its entrypoint. Existing material assets remain readable/assignable. No project Content files, level files, textures or renderer code are deleted. Texture Editor is retained, and its generic latest-only work queue is extracted.
+
+This is NOT the complete native material-system removal yet. C++ legacy graph compiler, asset format, service ABI, generated GPU path and native regression tests remain temporarily for existing projects and to keep the renderer working. The next step is replacing the legacy graph authoring/compilation contract with a MaterialX Document/NodeDef/ShaderGen path; once that path passes real OpenGL/Vulkan GPU tests, remove old graph compiler and migrate old assets or archive them. No new legacy nodes or UI will be developed. Do not claim full MaterialX runtime support before validation.
+
+Retired commands are rejected in the authenticated application asset IPC. Existing backend native tests and asset assignment are intentionally retained. Dedicated tests of the removed GUI no longer run; shared queue and BMP validation tests remain, as do native regression tests. A new reset test checks absence of old sources and Vite/IPC entrypoints and retention of texture editing.
+
+Apply the supplied unified patch in the root with `git apply --check ...` then `git apply ...`; unlike ZIP overlay this performs explicit deletions. Keep a backup of the source and do not delete project data. Run the existing Build-And-Run.ps1 (VulkanPreview + Headless) to rebuild the distribution, which removes the old bundled editor. This stage does not modify C++ or build scripts. Full Windows and GUI validation remains pending.

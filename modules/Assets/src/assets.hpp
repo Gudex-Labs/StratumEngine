@@ -6,6 +6,7 @@
 #include <map>
 #include <vector>
 #include <stratum/texture_asset.h>
+#include <stratum/materialx_asset.hpp>
 
 namespace stratum::assets {
 using Json=nlohmann::json;
@@ -17,6 +18,7 @@ public:
     uint64_t material_revision() const noexcept {return materialRevision_;}
     StratumResult texture(const char*,StratumTextureReply,void*);
     StratumResult image(const char*,StratumTextureImageReply,void*);
+    StratumResult texture_settings(const char*,StratumTextureSettings*);
 private:
     struct Record {std::string id;bool folder{};};
     fs::path root_,content_,maps_;
@@ -28,6 +30,12 @@ private:
     std::map<std::string,TextureImage> textureCache_;
     size_t textureCacheBytes_=0;
     std::map<std::string,Record> records_;
+    std::unique_ptr<materials::mxasset::Library> materialx_;
+    std::string mxGeneratedXml_;
+    Json mxGeneratedReport_;
+    materials::mxasset::Library& materialx();
+    Json materialx_request(std::string_view,const Json&);
+    void check_materialx_textures(const Json&) const;
     void bind(const Json&);
     void flush() const;
     Json scan(bool refreshTextures=false,bool refreshMaterials=false);

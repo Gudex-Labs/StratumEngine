@@ -11,8 +11,7 @@ constexpr StratumRendererFunctions renderer{
     Call<&Device::begin>::run,Call<&Device::draw>::run,Call<&Device::end>::run,Call<&Device::read>::run,
     Call<&Device::info>::run,Call<&Device::stats>::run,Call<&Device::gpu_time>::run};
 
-constexpr StratumGraphProgramFunctions graphPrograms{Call<&Device::graph_batch>::run,Call<&Device::graph_program>::run,Call<&Device::graph_stats>::run};
-constexpr StratumGraphTextureDrawFunctions graphTextures{Call<&Device::draw_graph_textures>::run};
+constexpr StratumMaterialXGraphicsFunctions materialx{Call<&Device::mx_mesh>::run,Call<&Device::mx_program>::run,Call<&Device::mx_draw>::run};
 constexpr StratumViewportTextureFunctions viewport{Call<&Device::viewport_texture>::run};
 constexpr StratumEditorGridFunctions grid{Call<&Device::editor_grid>::run};
 constexpr StratumRenderPipelineFunctions pipeline{Call<&Device::pipeline_configure>::run,Call<&Device::pipeline_info>::run};
@@ -58,14 +57,13 @@ StratumResult init(void* ptr) noexcept {
         const StratumService lightingService{sizeof(lightingService),STRATUM_EDITOR_LIGHTING_VERSION,&lighting,&self,sizeof(lighting)};
         const auto lr=host->register_service(host->context,STRATUM_EDITOR_LIGHTING_ID,&lightingService,&token);
         if(lr!=STRATUM_OK)return lr;
+        const StratumService mxService{sizeof(mxService),1,&materialx,&self,sizeof(materialx)};
+        const auto mx=host->register_service(host->context,STRATUM_MATERIALX_GRAPHICS_ID,&mxService,&token);
+        if(mx!=STRATUM_OK)return mx;
+        const auto mxScene=host->register_service(host->context,STRATUM_MATERIALX_SCENE_ID,&mxService,&token);
+        if(mxScene!=STRATUM_OK)return mxScene;
         const StratumService graphicsService{sizeof(graphicsService),STRATUM_GRAPHICS_VERSION,&stratum::render::graphics_functions,&self,sizeof(StratumGraphicsFunctions)};
-        const auto graphicsResult=host->register_service(host->context,STRATUM_GRAPHICS_ID,&graphicsService,&token);
-        if(graphicsResult!=STRATUM_OK)return graphicsResult;
-        const StratumService graphService{sizeof(graphService),1,&graphPrograms,&self,sizeof(graphPrograms)};
-        const auto graphResult=host->register_service(host->context,STRATUM_GRAPH_PROGRAM_ID,&graphService,&token);
-        if(graphResult!=STRATUM_OK)return graphResult;
-        const StratumService textures{sizeof(textures),1,&graphTextures,&self,sizeof(graphTextures)};
-        return host->register_service(host->context,STRATUM_GRAPH_TEXTURE_DRAW_ID,&textures,&token);
+        return host->register_service(host->context,STRATUM_GRAPHICS_ID,&graphicsService,&token);
     });
 }
 StratumResult start(void* ptr) noexcept {

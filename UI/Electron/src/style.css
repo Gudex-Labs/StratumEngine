@@ -103,3 +103,6 @@ footer{height:2.6em;flex:none;display:flex;align-items:center;gap:.4em;backgroun
 .about small{display:block;color:#aeb0b3;font-weight:400;margin-top:.16em}
 .about details{margin:1em 0}
 .about summary{cursor:pointer;color:#e3e3e3}
+
+/* Content Browser: native MaterialX creation uses the existing asset tile, not a modal editor. */
+.materialx-renaming .materialx-name{width:calc(100% - 8px);min-width:0;box-sizing:border-box;margin:2px 4px;padding:3px 4px;font:inherit;background:#111;border:1px solid #6195c8;color:#eee;border-radius:2px;outline:none}.assetlist .materialx-renaming .materialx-name{width:min(240px,70%)}

@@ -1,8 +1,6 @@
+#include <stratum/material_asset.hpp>
 #include "assets.hpp"
 #include "texture_import.hpp"
-#include <stratum/material_graph.hpp>
-#include <stratum/materialx_exchange.hpp>
-#include <stratum/shader_graph.hpp>
 #include <Windows.h>
 
 #include <algorithm>
@@ -18,6 +16,13 @@ constexpr size_t maxMetadata=1024*1024;
 constexpr auto registry_name=L".stratum-assets.json";
 constexpr auto trash_name=L".stratum-trash";
 
+Json texture_metadata(const TextureInfo& info){
+    const auto& s=info.settings;const auto [w,h]=limited_extent(info.width,info.height,s.max_size);
+    return {{"width",info.width},{"height",info.height},{"format",info.format},
+        {"gpuWidth",w},{"gpuHeight",h},{"mipLevels",mip_count(w,h,s.mipmaps!=0)},
+        {"estimatedBytes",texture_storage(w,h,info.format==STRATUM_TEXTURE_LINEAR_RGBA16F?8:4,s.mipmaps!=0)},
+        {"settings",{{"mipmaps",s.mipmaps},{"filter",s.filter},{"addressU",s.address_u},{"addressV",s.address_v},{"maxSize",s.max_size},{"flipGreen",s.flip_green},{"anisotropy",s.anisotropy}}}};
+}
 void need(bool ok,const char* message) {
     if(!ok)throw std::invalid_argument(message);
 }
@@ -35,6 +40,12 @@ fs::path wide(std::string_view text) {
 std::string lower(std::string text) {
     for(auto& c:text)if(c>='A'&&c<='Z')c=static_cast<char>(c-'A'+'a');
     return text;
+}
+StratumTextureSettings parse_settings(const Json& j){
+    need(j.is_object()&&j.size()==7,"Expected seven texture settings");
+    const auto read=[&](const char* k){const auto& v=j.at(k);need(v.is_number_unsigned()||v.is_number_integer(),"Expected integer texture setting");const auto n=v.get<int64_t>();need(n>=0&&n<=8192,"Texture setting out of range");return static_cast<uint32_t>(n);};
+    const StratumTextureSettings s{read("mipmaps"),read("filter"),read("addressU"),read("addressV"),read("maxSize"),read("flipGreen"),read("anisotropy")};
+    need(valid_settings(s),"Invalid texture settings");return s;
 }
 void valid_name(std::string_view name) {
     need(!name.empty()&&name.size()<=128&&name.front()!='.'&&name.back()!=' '&&name.back()!='.'&&
@@ -166,9 +177,6 @@ Json brush_asset(const fs::path& p) {
     need(obj.at("format")=="StratumBrush"&&obj.at("version")==1&&obj.at("brush").is_object(),"Invalid Brush asset");
     return obj.at("brush");
 }
-Json material_asset(const fs::path& p) {
-    return materials::parse_graph_document(read_metadata(p,16384));
-}
 Json engine() {
     Json output=Json::array();
     for(const auto* primitive:{"cube","sphere","plane"})
@@ -271,12 +279,16 @@ Json Registry::scan(bool refreshTextures,bool refreshMaterials) {
             textures.emplace(registered->second.id,std::pair{stamp,bytes});
             try{
                 const auto info=read_texture_info(p);
-                obj["texture"]={{"width",info.width},{"height",info.height},{"format",info.format}};
+                obj["texture"]=texture_metadata(info);
             }catch(const std::exception& e){obj["error"]=e.what();}
+        }
+        if(obj.at("kind")=="materialx"){
+            materials.emplace(registered->second.id,std::pair{stamp,bytes});
+            if(bytes>materials::mxasset::max_document_bytes)obj["error"]="MaterialX document exceeds authoring size limit";
         }
         if(obj.at("kind")=="material"){
             materials.emplace(registered->second.id,std::pair{stamp,bytes});
-            try{obj["material"]=material_asset(p);}catch(const std::exception& e){obj["error"]=e.what();}
+            try{const auto data=read_metadata(p,16384);obj["material"]=materials::read_legacy_descriptor(data);if(data.contains("graph"))obj["legacyGraphRetired"]=true;}catch(const std::exception& e){obj["error"]=e.what();}
         }
         listing.push_back(std::move(obj));
     }
@@ -333,55 +345,32 @@ Json Registry::resolve(const Json& args) const {
     if(type=="brush")result["brush"]=brush_asset(p);
     if(type=="texture"){
         const auto info=read_texture_info(p);
-        result["texture"]={{"width",info.width},{"height",info.height},{"format",info.format}};
+        result["texture"]=texture_metadata(info);
     }
-    if(type=="material"){const auto data=read_metadata(p,16384);result["material"]=materials::parse_graph_document(data);if(data.contains("graph"))result["graph"]=data.at("graph");}
+    if(type=="material"){const auto data=read_metadata(p,16384);result["material"]=materials::read_legacy_descriptor(data);if(data.contains("graph"))result["legacyGraphRetired"]=true;}
     return result;
 }
 Json Registry::operation(std::string_view command,const Json& args) {
     const auto name=args.value("name",std::string{});
-    if(command=="exportMaterialX"||command=="importMaterialX"){
-        namespace exchange=materials::materialx;
-        const auto asset=resolve({{"id",args.at("id")}});
-        const auto source=wide(asset.at("absolute").get<std::string>());
-        Guard guard;guard.chain(source.parent_path());
-        if(command=="exportMaterialX"){
-            need(asset.at("kind")=="material"&&asset.contains("graph"),"Expected a graph material");
-            const auto xml=exchange::export_graph(asset.at("graph"),[&](std::string_view id){
-                const auto texture=resolve({{"id",id}});
-                need(texture.at("kind")=="texture","Expected a project texture asset");
-                const auto path=wide(texture.at("absolute").get<std::string>());
-                return utf8(path.lexically_relative(source.parent_path()));
-            });
-            auto target=source;target.replace_extension(L".mtlx");
-            write_asset_text(target,xml,false);
-        }else{
-            need(asset.at("kind")=="materialx","Expected a project MaterialX asset");
-            const auto result=exchange::import_graph(read_asset_text(source,exchange::max_document_bytes),[&](std::string_view file){
-                need(!file.empty()&&file.size()<=512,"Invalid MaterialX texture path");
-                auto path=source.parent_path();
-                for(;;){
-                    const auto slash=file.find('/');
-                    const auto component=file.substr(0,slash);
-                    if(component==".."){
-                        need(path!=content_,"MaterialX texture escapes Project Content");
-                        path=path.parent_path();
-                    }else{
-                        valid_name(component);path/=wide(component);
-                    }
-                    if(slash==file.npos)break;
-                    file.remove_prefix(slash+1);
-                }
-                const auto found=records_.find(utf8(path.lexically_relative(content_)));
-                need(found!=records_.end()&&!found->second.folder,"MaterialX image does not resolve to a project texture asset");
-                const auto texture=resolve({{"id",found->second.id}});
-                need(texture.at("kind")=="texture","Expected a project texture asset");
-                return found->second.id;
-            });
-            auto target=source;target.replace_extension(L".stratummaterial");
-            write_metadata(target,materials::graph_document(result),false);
+    if(command=="updateTextureSettings"){
+        const auto current=resolve({{"id",args.at("id")}});need(current.at("kind")=="texture","Expected texture asset");
+        const auto target=wide(current.at("absolute").get<std::string>());Guard guard;guard.chain(target.parent_path());
+        auto image=read_texture(target);image.info.settings=parse_settings(args.at("settings"));
+        if(args.contains("format")){
+            const auto& format=args.at("format");need(format.is_number_integer(),"Expected integer format");const auto value=format.get<int64_t>();
+            need(value==image.info.format||(image.info.format!=STRATUM_TEXTURE_LINEAR_RGBA16F&&(value==STRATUM_TEXTURE_SRGBA8||value==STRATUM_TEXTURE_LINEAR_RGBA8)),"HDR must remain linear float");
+            image.info.format=static_cast<uint32_t>(value);
         }
-        return scan();
+        const auto header=texture_settings_header(image.info);
+        const auto temp=target.parent_path()/temporary_name();
+        const HANDLE file=CreateFileW(temp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+        if(file==INVALID_HANDLE_VALUE)win_error("Create texture settings temporary file");
+        const auto size=static_cast<DWORD>(image.pixels.size());DWORD n{};
+        const bool ok=WriteFile(file,header.data(),static_cast<DWORD>(header.size()),&n,nullptr)&&n==header.size()&&WriteFile(file,image.pixels.data(),size,&n,nullptr)&&n==size&&FlushFileBuffers(file);
+        const DWORD error=ok?ERROR_SUCCESS:GetLastError();CloseHandle(file);
+        if(!ok){DeleteFileW(temp.c_str());SetLastError(error);win_error("Write texture settings");}
+        if(!MoveFileExW(temp.c_str(),target.c_str(),MOVEFILE_WRITE_THROUGH|MOVEFILE_REPLACE_EXISTING)){const auto e=GetLastError();DeleteFileW(temp.c_str());SetLastError(e);win_error("Publish texture settings");}
+        return scan(true);
     }
     if(command=="importTexture"||command=="reimportTexture"){
         // Source is chosen by the trusted main-process file dialog. Never a scene path.
@@ -392,18 +381,24 @@ Json Registry::operation(std::string_view command,const Json& args) {
         const bool reimport=command=="reimportTexture";
         bool linear=args.value("linear",false);
         fs::path target;
+        auto settings=default_texture_settings;
         if(reimport){
             const auto current=resolve({{"id",args.at("id")}});
             need(current.at("kind")=="texture","Expected texture asset");
             target=wide(current.at("absolute").get<std::string>());
+            settings=read_texture_info(target).settings;
             linear=args.value("linear",current.at("texture").at("format")!=STRATUM_TEXTURE_SRGBA8);
         }else{
             const auto stem=utf8(source.stem());valid_name(stem);
             target=content_/relative(args.value("folder",std::string{}))/wide(stem+".stratumtexture");
         }
         guard.chain(target.parent_path());
-        const auto image=decode_texture(source,linear);
-        const auto header=texture_header(image.info);
+        auto image=decode_texture(source,linear);
+        image.info.settings=settings;
+        // Preserve authoring settings on reimport; keep the v2 format for default imports.
+        std::vector<uint8_t> header;
+        if(settings_words(settings)==settings_words(default_texture_settings)){auto h=texture_header(image.info);header.assign(h.begin(),h.end());}
+        else header=texture_settings_header(image.info);
         const auto temp=target.parent_path()/temporary_name();
         const HANDLE file=CreateFileW(temp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
         if(file==INVALID_HANDLE_VALUE)win_error("Create texture temporary file");
@@ -416,30 +411,12 @@ Json Registry::operation(std::string_view command,const Json& args) {
         if(!MoveFileExW(temp.c_str(),target.c_str(),flags)){const auto e=GetLastError();DeleteFileW(temp.c_str());SetLastError(e);win_error("Publish texture (asset may already exist)");}
         return scan(true);
     }
-    if(command=="updateMaterial") {
-        const auto id=args.at("id").get<std::string>();
-        const auto found=std::ranges::find_if(records_,[&](const auto& pair){return pair.second.id==id;});
-        need(found!=records_.end()&&!found->second.folder,"Unknown material asset ID");
-        const auto p=content_/relative(found->first);
-        Guard guard;
-        guard.chain(p.parent_path());
-        need(kind(p,false)=="material","Expected material asset");
-        // Reject missing, corrupt, foreign-version or reparse-point files rather than overwrite them.
-        const auto current=read_metadata(p,16384);
-        (void)materials::parse_graph_document(current);
-        need(!current.contains("graph")||args.contains("graph"),"Graph material must be edited through the graph editor");
-        write_metadata(p,(args.contains("graph")?materials::graph_document(args.at("graph")):materials::document(args.at("material"))),true);
-        return scan(false,true);
-    }
-    if(command=="mkdir"||command=="primitive"||command=="brush"||command=="material") {
+    if(command=="mkdir"||command=="primitive"||command=="brush") {
         valid_name(name);
         auto folder=content_/relative(args.value("folder",std::string{}));
         Guard guard;
         guard.chain(folder);
         if(command=="mkdir")need(fs::create_directory(folder/wide(name)),"Folder already exists");
-        else if(command=="material"){
-            write_metadata(folder/wide(name+".stratummaterial"),(args.contains("graph")?materials::graph_document(args.at("graph")):materials::document(args.at("material"))),false);
-        }
         else if(command=="brush"){
             const auto p=folder/wide(name+".stratumbrush");
             const auto shape=args.at("primitive").get<std::string>();
@@ -469,6 +446,7 @@ Json Registry::operation(std::string_view command,const Json& args) {
     if(command=="rename") {
         valid_name(name);
         dst=src.parent_path()/wide(name);
+        if(!folder&&kind(src,false)=="materialx")need(kind(dst,false)=="materialx","MaterialX assets must retain .mtlx extension");
     }else if(command=="move"||command=="copy") {
         dst=content_/relative(args.at("folder").get<std::string>())/src.filename();
     }else if(command=="trash"){
@@ -480,6 +458,7 @@ Json Registry::operation(std::string_view command,const Json& args) {
     need(lower(destName)!=lower(sourceName)&&!lower(destName).starts_with(lower(sourceName)+"/"),"The destination is inside the source");
     guard.chain(dst.parent_path());
     need(attributes(dst)==INVALID_FILE_ATTRIBUTES,"Destination already exists");
+    if(!folder&&kind(src,false)=="materialx"&&command!="trash")need(std::ranges::none_of(records_,[&](const auto& entry){return lower(entry.first)==lower(destName);}),"Destination is a reserved asset identity");
     if(command=="copy") {
         if(folder) {
             const auto staged=dst.parent_path()/temporary_name();
@@ -543,7 +522,7 @@ StratumResult Registry::image(const char* raw,StratumTextureImageReply cb,void* 
             const auto asset=resolve({{"id",id}});if(asset.at("kind")!="texture")return STRATUM_NOT_FOUND;
             const auto file=wide(asset.at("absolute").get<std::string>());Guard guard;guard.chain(file.parent_path());
             const auto a=attributes(file);need(a!=INVALID_FILE_ATTRIBUTES&&!(a&FILE_ATTRIBUTE_DIRECTORY),"Missing texture");
-            auto image=read_texture(file);
+            auto image=prepare_texture(read_texture(file));
             constexpr size_t budget=64u*1024*1024;
             const auto bytes=image.pixels.size();
             if(bytes>budget)return send(image);
@@ -557,14 +536,102 @@ StratumResult Registry::image(const char* raw,StratumTextureImageReply cb,void* 
         return send(it->second);
     }catch(const std::exception&){return STRATUM_NOT_FOUND;}
 }
+StratumResult Registry::texture_settings(const char* raw,StratumTextureSettings* out){
+    if(!raw||!out)return STRATUM_INVALID;
+    try{const auto a=resolve({{"id",raw}});if(a.at("kind")!="texture")return STRATUM_NOT_FOUND;
+        *out=read_texture_info(wide(a.at("absolute").get<std::string>())).settings;return STRATUM_OK;
+    }catch(const std::exception&){return STRATUM_NOT_FOUND;}
+}
+materials::mxasset::Library& Registry::materialx(){
+    if(!materialx_){
+        // The library root is the packaged, executable-relative directory, never a project or IPC path.
+        std::wstring path(32768,L'\0');
+        const DWORD length=GetModuleFileNameW(nullptr,path.data(),static_cast<DWORD>(path.size()));
+        need(length&&length<path.size(),"Cannot locate MaterialX runtime directory");
+        path.resize(length);
+        auto root=fs::path(path).parent_path()/L"materialx";
+        materialx_=std::make_unique<materials::mxasset::Library>(root);
+    }
+    return *materialx_;
+}
+void Registry::check_materialx_textures(const Json& inspected) const {
+    for(const auto& ref:inspected.at("textures")){
+        const auto id=ref.get<std::string>();
+        need(id.starts_with(project_+":"),"MaterialX texture belongs to another project");
+        const auto resource=resolve({{"id",id}});
+        need(resource.at("kind")=="texture","MaterialX filename must reference a texture asset");
+    }
+}
+Json Registry::materialx_request(std::string_view command,const Json& args){
+    if(command=="materialxCatalog")return materialx().catalog(args.value("offset",0u),args.value("count",16u));
+    if(command=="createMaterialX"){
+        need(args.size()==1&&args.contains("folder"),"Expected MaterialX destination folder");
+        auto folder=content_/relative(args.at("folder").get<std::string>());
+        Guard guard;guard.chain(folder);
+        need(records_.size()<capacity,"Project asset registry capacity reached");
+        fs::path target;
+        std::string relativeName;
+        for(unsigned i=0;i<capacity;++i){
+            auto name=std::string("NewMaterial")+(i?"_"+std::to_string(i):std::string{})+".mtlx";
+            target=folder/wide(name);relativeName=utf8(target.lexically_relative(content_));
+            if(attributes(target)==INVALID_FILE_ATTRIBUTES&&std::ranges::none_of(records_,[&](const auto& r){return lower(r.first)==lower(relativeName);}))break;
+            target.clear();
+        }
+        need(!target.empty(),"No free MaterialX asset name");
+        auto xml=materialx().create();write_asset_text(target,xml,false);
+        auto items=scan(false,true);
+        const auto record=records_.find(relativeName);need(record!=records_.end(),"Created MaterialX asset was not registered");
+        return {{"id",record->second.id},{"items",std::move(items)}};
+    }
+    const auto asset=resolve({{"id",args.at("id")}});need(asset.at("kind")=="materialx","Expected native MaterialX asset");
+    const auto file=wide(asset.at("absolute").get<std::string>());Guard guard;guard.chain(file.parent_path());
+    const auto original=read_asset_text(file,materials::mxasset::max_document_bytes);
+    if(command=="materialxRead"){
+        auto data=materialx().inspect(original);data["id"]=asset.at("id");data["originalXml"]=original;
+        // Missing texture IDs remain readable to let the future editor repair them.
+        return data;
+    }
+    if(command=="materialxSave"){
+        need(args.size()==3&&args.at("expectedXml").get<std::string>()==original,"MaterialX asset changed on disk; reopen it before saving");
+        const auto inspected=materialx().inspect(args.at("xml").get<std::string>());check_materialx_textures(inspected);
+        const auto xml=inspected.at("xml").get<std::string>();
+        // Validate source and generate both backends before publishing; no broken shader graph replaces a saved asset.
+        (void)materialx().generate(xml);
+        need(read_asset_text(file,materials::mxasset::max_document_bytes)==original,"MaterialX asset changed during validation");
+        write_asset_text(file,xml,true);
+        return {{"id",asset.at("id")},{"xml",xml},{"items",scan(false,true)}};
+    }
+    if(command=="materialxGenerate"){
+        need(args.size()==1|| (args.size()==2&&args.contains("xml")),"Expected MaterialX ID and optional draft XML");
+        const auto xml=args.value("xml",original);const auto inspected=materialx().inspect(xml);check_materialx_textures(inspected);
+        // Bounded one-document cache, only after validating the current resource references.
+        if(mxGeneratedXml_!=xml||mxGeneratedReport_.is_null()){
+            auto report=materialx().generate(xml);mxGeneratedXml_=xml;mxGeneratedReport_=std::move(report);
+        }
+        return mxGeneratedReport_;
+    }
+    throw std::invalid_argument("Unknown MaterialX operation");
+}
 Json Registry::request(std::string_view command,const Json& args) {
     need(args.is_object(),"Expected asset arguments");
     if(command=="bind") {bind(args);return scan();}
     need(!root_.empty(),"No project asset registry open");
     if(command=="list")return scan();
     if(command=="resolve")return resolve(args);
-    if(command=="compileMaterialGraph")return materials::compile_graph(args.at("graph"));
-    if(command=="compileShaderGraph")return materials::shader::report(args.at("graph"));
+    if(command=="createMaterialX"||command=="materialxCatalog"||command=="materialxRead"||command=="materialxSave"||command=="materialxGenerate")return materialx_request(command,args);
+    if(command=="compileMaterialGraph"||command=="compileShaderGraph"||command=="importMaterialX"||command=="exportMaterialX"||command=="material"||command=="updateMaterial")
+        throw std::invalid_argument("Legacy graph authoring retired; MaterialX migration pending");
+    if(command=="inspectTexture"){
+        const auto a=resolve({{"id",args.at("id")}});need(a.at("kind")=="texture","Expected texture asset");
+        const auto file=wide(a.at("absolute").get<std::string>());Guard guard;guard.chain(file.parent_path());
+        auto image=read_texture(file);
+        if(args.contains("settings"))image.info.settings=parse_settings(args.at("settings"));
+        if(args.contains("format")){const auto f=args.at("format").get<int64_t>();need(f==image.info.format||(image.info.format!=STRATUM_TEXTURE_LINEAR_RGBA16F&&(f==1||f==2)),"Invalid preview format");image.info.format=static_cast<uint32_t>(f);}
+        const auto preview=inspect_texture(std::move(image),args.value("mip",0u),args.value("channel",0u));
+        std::string rgba;rgba.reserve(preview.pixels.size()*2);constexpr char hex[]="0123456789abcdef";
+        for(auto v:preview.pixels){rgba+=hex[v>>4];rgba+=hex[v&15];}
+        return {{"width",preview.info.width},{"height",preview.info.height},{"rgba",std::move(rgba)}};
+    }
     if(command=="textureThumbnail"){
         // Small RGB preview only; the native render service receives full pixels.
         std::string rgb;rgb.reserve(64*64*6);

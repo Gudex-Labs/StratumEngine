@@ -374,7 +374,7 @@ async function run(){
       const snapshot=await world('get'),serialized=await world('export');
       const camera={yaw:-130,pitch:32,distance:350,panX:0,panY:0,lightYaw:-140,background:.03};
       const material={preset:'none',tint:[1,1,1]};
-      const validate=require('../desktop/material-editor.cjs').validateMaterialPreview;
+      const validate=require('./material-preview-contract.cjs').validateMaterialPreview;
       const {measurePreviewPixels,requireVisiblePreview,requireCenteredLitCube}=require('./material-preview-qa.cjs');
       diagnostic.materialPreviewSamples=[];
       const preview=async (mat=material,primitive='cube',view=camera)=>{
@@ -394,26 +394,15 @@ async function run(){
       const control=await preview();requireCenteredLitCube(control);
       const aMat={...material,texture:imageA.id},bMat={...material,texture:imageB.id};
       const first=await preview(aMat),second=await preview(bMat);
+      const defaults=imageA.texture.settings,changedSettings={...defaults,maxSize:32,mipmaps:0,filter:0,addressU:2,addressV:0,flipGreen:1};
+      const updated=(await asset('updateTextureSettings',{id:imageA.id,settings:changedSettings,format:2})).find(x=>x.id===imageA.id);
+      assert.deepEqual([updated.texture.gpuWidth,updated.texture.gpuHeight,updated.texture.mipLevels],[32,32,1]);
+      const changed=await preview(aMat);assert.notEqual(changed.digest,first.digest,'Vulkan must sample the updated texture settings');
+      await asset('updateTextureSettings',{id:imageA.id,settings:defaults,format:1});assert.equal((await preview(aMat)).digest,first.digest,'Vulkan restored sampler and texture data must restore pixels');
+      console.log('PASS native Vulkan texture settings, resized data and restored GPU pixels');
       assert.notEqual(first.digest,control.digest);assert.notEqual(second.digest,control.digest);assert.notEqual(first.digest,second.digest,'Two imported images must not both resolve to the missing texture');
       assert.ok(second.center[1]>second.center[0]+20&&second.center[2]>second.center[0]+20,'Cyan texture must reach the Vulkan framebuffer');
-      const graph={version:1,nodes:[{id:'sample',type:'TextureSample',x:0,y:0,value:imageA.id},{id:'out',type:'Output',x:300,y:0,value:null}],links:[{from:'sample',to:'out',pin:'Base Color'}]};
-      const graphFrame=validate(await bridge.request('materialThumbnail',{primitive:'cube',graph,camera}));
-      assert.equal(graphFrame.execution,'graph');assert.equal(graphFrame.backend,'Vulkan');
-      const graphPixels=Buffer.from(graphFrame.url.split(',')[1],'base64'),legacyPixels=fs.readFileSync(first.file);
-      let different=0;for(let i=54;i<graphPixels.length;i++)if(Math.abs(graphPixels[i]-legacyPixels[i])>2)different++;
-      assert.ok(different/(graphPixels.length-54)<.001,'Generated graph and equivalent descriptor must render the same pixels within rounding tolerance');
-      const graphStats=await bridge.request('graphShaderStats');assert.equal(graphStats.backend,'Vulkan');assert.equal(graphStats.execution,'graph');
-      assert.ok(graphStats.preview.compiled>=1&&graphStats.preview.draws>=1&&graphStats.preview.pipelineBuilds>=1,'Preview must execute generated Vulkan SPIR-V');assert.equal(graphStats.preview.failures,0);
-      const layoutOnly=structuredClone(graph);layoutOnly.nodes[0].x=80;const same=validate(await bridge.request('materialThumbnail',{primitive:'cube',graph:layoutOnly,camera}));assert.equal(same.url,graphFrame.url);
-      const reused=await bridge.request('graphShaderStats');assert.equal(reused.preview.compiled,graphStats.preview.compiled);assert.equal(reused.preview.pipelineBuilds,graphStats.preview.pipelineBuilds);assert.ok(reused.preview.hits>graphStats.preview.hits&&reused.preview.draws>graphStats.preview.draws);
-      const darker=structuredClone(graph);darker.nodes.push({id:'factor',type:'Constant',x:0,y:200,value:.35},{id:'mul',type:'Multiply',x:180,y:0,value:null});darker.links=[{from:'sample',to:'mul',pin:'A'},{from:'factor',to:'mul',pin:'B'},{from:'mul',to:'out',pin:'Base Color'}];
-      const darkerFrame=validate(await bridge.request('materialThumbnail',{primitive:'cube',graph:darker,camera}));assert.notEqual(darkerFrame.url,graphFrame.url);assert.equal(darkerFrame.execution,'graph');
-      const darkerPixels=measurePreviewPixels(Buffer.from(darkerFrame.url.split(',')[1],'base64'),384,camera.background);requireVisiblePreview(darkerPixels);assert.ok(darkerPixels.center.reduce((a,b)=>a+b,0)<first.center.reduce((a,b)=>a+b,0),'Multiply must darken the generated preview');
-      const compiled=await bridge.request('graphShaderStats');assert.ok(compiled.preview.compiled>reused.preview.compiled&&compiled.preview.draws>reused.preview.draws);
-      const invalidGraph=structuredClone(graph);invalidGraph.links[0].pin='Metallic';await assert.rejects(bridge.request('materialThumbnail',{primitive:'cube',graph:invalidGraph,camera}),/input pin/);
-      const {verifyPbrPreview,verifyPackedPbrPreview}=require('./pbr-preview-qa.cjs');
-      diagnostic.pbrPreviewQA=await verifyPbrPreview(args=>bridge.request('materialThumbnail',args),'Vulkan',384,camera);
-      diagnostic.packedPbrPreviewQA=await verifyPackedPbrPreview(args=>bridge.request('materialThumbnail',args),'Vulkan',imageA.id,imageB.id,camera);
+      await assert.rejects(bridge.request('materialThumbnail',{primitive:'cube',graph:{version:1},camera}),/Legacy graph authoring retired/);
       const red=await preview({preset:'none',tint:[1,0,0]}),blue=await preview({preset:'none',tint:[0,0,1]});
       assert.ok(red.center[0]>red.center[2]+30&&blue.center[2]>blue.center[0]+30,'RGBA channel order in rendered BMP');
       assert.notEqual((await preview(aMat,'sphere')).digest,first.digest);assert.notEqual((await preview(aMat,'plane')).digest,first.digest);
@@ -433,9 +422,78 @@ async function run(){
       const resumed=await bridge.request('hwndStatus');assert.equal(resumed.stats.errors,0);assert.equal(resumed.stats.debugHigh,0);assert.equal(resumed.stats.framebufferReadBytes,0);
       diagnostic.materialPreviewQA={backend:'Vulkan',size:384,control,first,second,missing,red,blue,samples:diagnostic.materialPreviewSamples,mainViewportReadBytes:resumed.stats.framebufferReadBytes};
       console.log('PASS native Vulkan material preview: texture pixels, tint, camera, release/reopen, World isolation and zero main viewport readback');
-      const colorGraph=value=>({version:1,nodes:[{id:'color',type:'VectorParameter',x:0,y:0,value},{id:'out',type:'Output',x:300,y:0,value:null}],links:[{from:'color',to:'out',pin:'Base Color'}]});
-      const redGraph=colorGraph([1,0,0]),blueGraph=colorGraph([0,0,1]);
-      const resource=(await asset('material',{folder:'',name:'VulkanGraphQA',graph:redGraph})).find(x=>x.path==='VulkanGraphQA.stratummaterial');assert.ok(resource&&!resource.error);
+      // The upstream MaterialX Vulkan path must render real independent maps.
+      const solidTga=(name,rgb)=>{const bytes=Buffer.alloc(18+4*4*4);bytes[2]=2;bytes.writeUInt16LE(4,12);bytes.writeUInt16LE(4,14);bytes[16]=32;bytes[17]=0x28;for(let i=18;i<bytes.length;i+=4)bytes.set([rgb[2],rgb[1],rgb[0],255],i);const file=path.join(previewRoot,name+'.tga');fs.writeFileSync(file,bytes);return file;};
+      const mapNames=['MX-VK-Color','MX-VK-Roughness','MX-VK-Normal'],mapColors=[[220,30,10],[120,120,120],[128,128,255]],mapIds=[];
+      for(let i=0;i<mapNames.length;i++){const list=await asset('importTexture',{folder:'',source:solidTga(mapNames[i],mapColors[i]),linear:i!==0});const item=list.find(x=>x.path===mapNames[i]+'.stratumtexture');assert.ok(item&&!item.error);mapIds.push(item.id);}
+      const mxAsset=await asset('createMaterialX',{folder:''});const mxDocument=await asset('materialxRead',{id:mxAsset.id});
+      const mxXml=`<materialx version="1.39">
+  <image name="base_tex" type="color3"><input name="file" type="filename" value="${mapIds[0]}"/></image>
+  <image name="rough_tex" type="float"><input name="file" type="filename" value="${mapIds[1]}"/></image>
+  <image name="normal_tex" type="vector3"><input name="file" type="filename" value="${mapIds[2]}"/></image>
+  <normalmap name="normal_map" type="vector3"><input name="in" type="vector3" nodename="normal_tex"/><input name="scale" type="float" value="0.8"/></normalmap>
+  <standard_surface name="surface" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="base_tex"/>
+    <input name="specular_roughness" type="float" nodename="rough_tex"/>
+    <input name="normal" type="vector3" nodename="normal_map"/>
+    <input name="metalness" type="float" value="0.7"/>
+  </standard_surface>
+  <surfacematerial name="material" type="material"><input name="surfaceshader" type="surfaceshader" nodename="surface"/></surfacematerial>
+</materialx>`;
+      await asset('materialxSave',{id:mxAsset.id,expectedXml:mxDocument.originalXml,xml:mxXml});
+      diagnostic.materialXPreviewQA={samples:[],mapChanges:[]};
+      const mxPreview=async(primitive='sphere',view=camera)=>{
+        const frame=validate(await bridge.request('materialThumbnail',{primitive,materialx:mxAsset.id,camera:view}));
+        assert.equal(frame.backend,'Vulkan');assert.equal(frame.execution,'materialx');assert.equal(frame.width,384);
+        const pixels=Buffer.from(frame.url.split(',')[1],'base64');const file=output.replace(/\.json$/i,'')+`-mx-${String(diagnostic.materialXPreviewQA.samples.length+1).padStart(2,'0')}.bmp`;
+        fs.writeFileSync(file,pixels);const metrics=measurePreviewPixels(pixels,384,view.background);diagnostic.materialXPreviewQA.samples.push({primitive,camera:view,compiled:frame.compiled,file,...metrics});
+        console.log('MaterialX Vulkan preview',primitive,'compiled',frame.compiled,'center',metrics.center,file);requireVisiblePreview(metrics);return {pixels,compiled:frame.compiled,center:metrics.center};
+      };
+      const pixelDiff=(a,b)=>{let n=0;for(let i=54;i<a.length;i+=3)if(Math.max(Math.abs(a[i]-b[i]),Math.abs(a[i+1]-b[i+1]),Math.abs(a[i+2]-b[i+2]))>=3)n++;return n;};
+      const firstMX=await mxPreview();assert.equal(firstMX.compiled,1);assert.ok(firstMX.center[0]>firstMX.center[2]+15,'Red MaterialX albedo must reach Vulkan');
+      const repeatMX=await mxPreview();assert.equal(repeatMX.compiled,0);assert.deepEqual(repeatMX.pixels,firstMX.pixels);
+      let previousMX=firstMX.pixels;
+      for(const [i,rgb,min] of [[0,[10,30,220],200],[1,[245,245,245],20],[2,[220,128,200],200]]){
+        await asset('reimportTexture',{id:mapIds[i],source:solidTga(mapNames[i],rgb)});const next=await mxPreview();assert.equal(next.compiled,0,'Reimport must not recreate MaterialX pipeline');const diff=pixelDiff(previousMX,next.pixels);diagnostic.materialXPreviewQA.mapChanges.push(diff);assert.ok(diff>min,`MaterialX Vulkan map ${i} changed only ${diff} pixels`);if(i===0)assert.ok(next.center[2]>next.center[0]+15,'Blue MaterialX albedo must reach Vulkan');previousMX=next.pixels;
+      }
+      const mxCube=await mxPreview('cube'),mxPlane=await mxPreview('plane');assert.equal(mxCube.compiled,0);assert.equal(mxPlane.compiled,0);assert.ok(pixelDiff(mxCube.pixels,mxPlane.pixels)>200);
+      const mxRotated=await mxPreview('cube',{...camera,yaw:-90,pitch:30,lightYaw:-130});assert.equal(mxRotated.compiled,0);assert.ok(pixelDiff(mxCube.pixels,mxRotated.pixels)>200);
+      await assert.rejects(bridge.request('materialThumbnail',{primitive:'cube',materialx:mxAsset.id,fragment:'void main(){}'}),/MaterialX asset ID/);
+      await assert.rejects(bridge.request('materialThumbnail',{primitive:'cube',materialx:'invalid'}));
+      await assert.rejects(bridge.request('materialThumbnail',{primitive:'cube',materialx:mxAsset.id,camera:{...camera,pitch:90}}));
+      const recoveredMX=await mxPreview('cube');assert.equal(recoveredMX.compiled,0);assert.deepEqual(recoveredMX.pixels,mxCube.pixels);
+      assert.equal(await bridge.request('materialPreviewRelease'),true);assert.equal(await bridge.request('materialPreviewRelease'),true);
+      const reopenedMX=await mxPreview('cube');assert.equal(reopenedMX.compiled,1);assert.deepEqual(reopenedMX.pixels,mxCube.pixels);assert.equal(await bridge.request('materialPreviewRelease'),true);
+      assert.deepEqual(await world('get'),snapshot);assert.deepEqual(await world('export'),serialized);
+      const mxStatus=await bridge.request('hwndStatus');assert.equal(mxStatus.stats.errors,0);assert.equal(mxStatus.stats.debugHigh,0);assert.equal(mxStatus.stats.framebufferReadBytes,0);
+      console.log('PASS native MaterialX Vulkan ShaderGen, independent map pixels, pipeline reuse, release/reopen and World isolation',diagnostic.materialXPreviewQA.mapChanges);
+      const iblXml=`<materialx version="1.39"><standard_surface name="surface" type="surfaceshader"><input name="base_color" type="color3" value="0.6, 0.6, 0.6"/><input name="specular" type="float" value="0"/><input name="metalness" type="float" value="0"/></standard_surface><surfacematerial name="material" type="material"><input name="surfaceshader" type="surfaceshader" nodename="surface"/></surfacematerial></materialx>`;
+      const previousIBLDoc=await asset('materialxRead',{id:mxAsset.id});
+      await asset('materialxSave',{id:mxAsset.id,expectedXml:previousIBLDoc.originalXml,xml:iblXml});
+      // +X cube face is visible, but its direct-light cosine is negative.
+      // The all-diffuse, non-emissive surface can only be lit by the environment.
+      const iblFrame=validate(await bridge.request('materialThumbnail',{primitive:'cube',materialx:mxAsset.id,camera:{...camera,yaw:0,pitch:0,distance:350,panX:0,panY:0,lightYaw:180,background:0}}));
+      assert.equal(iblFrame.execution,'materialx');assert.equal(iblFrame.backend,'Vulkan');
+      const iblRGB=measurePreviewPixels(Buffer.from(iblFrame.url.split(',')[1],'base64'),384,0).center;
+      assert.ok(Math.min(...iblRGB)>25,`MaterialX Vulkan indirect diffuse lighting missing: ${iblRGB}`);
+      diagnostic.materialXPreviewQA.indirectDiffuseRGB=iblRGB;
+      const metallicIBL=iblXml.replace('name="metalness" type="float" value="0"','name="metalness" type="float" value="1"').replace('name="specular" type="float" value="0"','name="specular" type="float" value="1"');
+      const diffuseIBLDoc=await asset('materialxRead',{id:mxAsset.id});
+      await asset('materialxSave',{id:mxAsset.id,expectedXml:diffuseIBLDoc.originalXml,xml:metallicIBL});
+      const metalFrame=validate(await bridge.request('materialThumbnail',{primitive:'cube',materialx:mxAsset.id,camera:{...camera,yaw:0,pitch:0,distance:350,panX:0,panY:0,lightYaw:180,background:0}}));
+      assert.equal(metalFrame.backend,'Vulkan');assert.equal(metalFrame.execution,'materialx');
+      const metalPixels=Buffer.from(metalFrame.url.split(',')[1],'base64');const metalRGB=measurePreviewPixels(metalPixels,384,0).center;
+      assert.ok(Math.min(...metalRGB)>25&&pixelDiff(Buffer.from(iblFrame.url.split(',')[1],'base64'),metalPixels)>100,`MaterialX Vulkan metallic environment response missing: ${metalRGB}`);
+      diagnostic.materialXPreviewQA.indirectMetallicRGB=metalRGB;
+      console.log('PASS MaterialX Vulkan HDR specular environment on face without direct light',metalRGB);
+      const currentIBLDoc=await asset('materialxRead',{id:mxAsset.id});
+      await asset('materialxSave',{id:mxAsset.id,expectedXml:currentIBLDoc.originalXml,xml:previousIBLDoc.originalXml});
+      assert.equal(await bridge.request('materialPreviewRelease'),true);
+      console.log('PASS MaterialX Vulkan HDR diffuse irradiance on face without direct light',iblRGB);
+
+      const {legacyDescriptor}=require('./legacy-descriptor-fixture.cjs');
+      const descriptor=tint=>({preset:'none',tint});
+      const resource=await legacyDescriptor(previewProject,asset,'VulkanDescriptorQA.stratummaterial',descriptor([1,0,0]),{create:true});assert.ok(resource&&!resource.error);
       // A valid Unlit frame may contain only a handful of colors. Do not
       // use the generic >60-color heuristic for this controlled solid-color
       // test. Verify the exact projected cube and two unchanged controls.
@@ -444,63 +502,113 @@ async function run(){
       const graphStatus=await bridge.request('hwndStatus');
       const graphView={width:graphStatus.stats.width,height:graphStatus.stats.height,ortho:true,camera:graphCamera.frame,viewport:{fov:51,up:graphCamera.up,showGrid:false}};
       const graphGeometry=await world('selectionOutlines',{ids:[center,a,b],view:graphView});
-      diagnostic.graphExecutionQA={preview:compiled,view:graphView,geometry:graphGeometry,attempts:[]};
+      diagnostic.baselineMaterialQA={view:graphView,geometry:graphGeometry,attempts:[]};
       let baselineShot,baselineMetrics,regions;
       const waitGraph=async(label,color,afterPresented,mode='unlit')=>{
         win.moveTop();win.focus();
         for(let i=0;i<10;i++){
           await delay(i===0?300:500);
           const status=await bridge.request('hwndStatus');
-          const stats=(await bridge.request('graphShaderStats')).scene;
           const shot=await captureViewport(win,`-graph-${label}-${i+1}`);
           const sampleRegions=graphProbeRegions(graphGeometry,[center,a,b],graphView,shot.crop);
           const samples=measureGraphProbe(shot,sampleRegions);
-          const attempt={label,status,stats,visual:shot,regions:sampleRegions,samples};
-          diagnostic.graphExecutionQA.attempts.push(attempt);
-          console.log(`Graph scene ${label}: RGB ${samples[0].rgb.join(',')}, target ${(100*samples[0][color]).toFixed(1)}%, colors ${shot.colorCount}, present ${status.stats.presented}, compiled ${stats.compiled}, draws ${stats.draws}, failures ${stats.failures}, ${shot.file}`);
-          assert.equal(status.stats.errors,0);assert.equal(status.stats.debugHigh,0);assert.equal(stats.failures,0);assert.equal(status.stats.framebufferReadBytes,0);
+          const attempt={label,status,visual:shot,regions:sampleRegions,samples};
+          diagnostic.baselineMaterialQA.attempts.push(attempt);
+          console.log(`Graph scene ${label}: RGB ${samples[0].rgb.join(',')}, target ${(100*samples[0][color]).toFixed(1)}%, colors ${shot.colorCount}, present ${status.stats.presented}, ${shot.file}`);
+          assert.equal(status.stats.errors,0);assert.equal(status.stats.debugHigh,0);assert.equal(status.stats.framebufferReadBytes,0);
           assert.equal(status.camera?.configuration,graphCamera.configuration,'Graph probe camera configuration changed');
           assert.deepEqual(status.camera.frame,graphCamera.frame,'Graph probe camera moved');
           assert.equal(status.stats.width,graphView.width);assert.equal(status.stats.height,graphView.height);
           if(baselineShot){assert.deepEqual(shot.crop,baselineShot.crop);assert.deepEqual(shot.windowBounds,baselineShot.windowBounds);assert.equal(shot.displayId,baselineShot.displayId);assert.deepEqual(sampleRegions,regions);}
-          if(status.stats.presented>afterPresented&&status.camera.presented===status.stats.presented&&status.stats.mode===mode&&status.stats.overlayTriangles===0&&status.stats.draws>=3&&matchesGraphProbe(samples,color,baselineMetrics))return {shot,samples,stats,regions:sampleRegions,presented:status.stats.presented};
+          if(status.stats.presented>afterPresented&&status.camera.presented===status.stats.presented&&status.stats.mode===mode&&status.stats.overlayTriangles===0&&status.stats.draws>=3&&matchesGraphProbe(samples,color,baselineMetrics))return {shot,samples,regions:sampleRegions,presented:status.stats.presented};
         }
         assert.fail(`Expected ${color} in the projected graph cube for ${label}; see per-region RGB, pipeline counters and desktop PNGs in ${output}`);
       };
       const baseline=await waitGraph('baseline','neutral',graphStatus.stats.presented);
       baselineShot=baseline.shot;baselineMetrics=baseline.samples;regions=baseline.regions;
-      const sceneBeforeStats=baseline.stats;
       await world('component',{id:center,key:'mesh',action:'update',values:{previewMaterial:'none',tint:[1,0,0,1],materialAsset:resource.id}});
-      const redResult=await waitGraph('red','red',baseline.presented),graphRedStats=redResult.stats;
-      assert.ok(graphRedStats.compiled>sceneBeforeStats.compiled&&graphRedStats.pipelineBuilds>sceneBeforeStats.pipelineBuilds&&graphRedStats.draws>sceneBeforeStats.draws,'Scene must execute generated SPIR-V');
-      const linkedScene=await world('export');await asset('updateMaterial',{id:resource.id,graph:blueGraph});
-      const blueResult=await waitGraph('blue','blue',redResult.presented),graphBlueStats=blueResult.stats;
-      assert.ok(graphBlueStats.compiled>graphRedStats.compiled&&graphBlueStats.pipelineBuilds>graphRedStats.pipelineBuilds&&graphBlueStats.draws>graphRedStats.draws,'Changed graph must execute a new pipeline');assert.equal(graphBlueStats.failures,0);assert.deepEqual(await world('export'),linkedScene,'Graph save does not edit the level');
-      await asset('updateMaterial',{id:resource.id,graph:redGraph});const restoredResult=await waitGraph('red-restored','red',blueResult.presented),graphRestoredStats=restoredResult.stats;
-      assert.equal(graphRestoredStats.compiled,graphBlueStats.compiled);assert.equal(graphRestoredStats.pipelineBuilds,graphBlueStats.pipelineBuilds);assert.ok(graphRestoredStats.hits>graphBlueStats.hits&&graphRestoredStats.draws>graphBlueStats.draws);assert.equal((await bridge.request('hwndStatus')).stats.framebufferReadBytes,0);assert.deepEqual(await world('export'),linkedScene);
-      Object.assign(diagnostic.graphExecutionQA,{baseline:baseline.samples,red:redResult.samples,blue:blueResult.samples,restored:restoredResult.samples,scene:graphRestoredStats});
-      console.log('PASS generated Vulkan SPIR-V: preview pixels, projected scene red/blue/restored, two unchanged reference cubes, linked graph save, cache reuse, no viewport readback');
-      // In Lit, a black base must show its connected emissive color. A fallback
-      // to the old descriptor would remain black/neutral instead of red/blue.
-      const {pbrGraph}=require('./pbr-preview-qa.cjs');
-      await asset('updateMaterial',{id:resource.id,graph:colorGraph([1,1,1])});
-      graphCamera=await requestCamera('PBR lit graph scene',{mode:'lit',projection:'top',selection:[],focusRequest:2,previewLighting:false,shadowSize:0,sky:false,gameView:true},c=>c.projection==='top'&&JSON.stringify(c.frame)===JSON.stringify(top.frame));
-      baselineShot=undefined;baselineMetrics=undefined;
-      const litBase=await waitGraph('pbr-lit-baseline','neutral',graphCamera.presented,'lit');
-      baselineShot=litBase.shot;baselineMetrics=litBase.samples;regions=litBase.regions;
-      const emissionGraph=color=>pbrGraph({'Metallic':0,'Specular':0,'Ambient Occlusion':0,'Emissive Color':color},[0,0,0]);
-      await asset('updateMaterial',{id:resource.id,graph:emissionGraph([1,0,0])});
-      const pbrRed=await waitGraph('pbr-red','red',litBase.presented,'lit');
-      assert.ok(pbrRed.stats.compiled>litBase.stats.compiled&&pbrRed.stats.draws>litBase.stats.draws);
-      await asset('updateMaterial',{id:resource.id,graph:emissionGraph([0,0,1])});
-      const pbrBlue=await waitGraph('pbr-blue','blue',pbrRed.presented,'lit');
-      assert.ok(pbrBlue.stats.compiled>pbrRed.stats.compiled&&pbrBlue.stats.draws>pbrRed.stats.draws);
-      await asset('updateMaterial',{id:resource.id,graph:emissionGraph([1,0,0])});
-      const pbrRestored=await waitGraph('pbr-red-restored','red',pbrBlue.presented,'lit');
-      assert.equal(pbrRestored.stats.compiled,pbrBlue.stats.compiled);assert.equal(pbrRestored.stats.pipelineBuilds,pbrBlue.stats.pipelineBuilds);assert.ok(pbrRestored.stats.hits>pbrBlue.stats.hits);
-      assert.deepEqual(await world('export'),linkedScene);
-      diagnostic.pbrSceneQA={baseline:litBase.samples,red:pbrRed.samples,blue:pbrBlue.samples,restored:pbrRestored.samples,stats:pbrRestored.stats};
-      console.log('PASS Vulkan Lit PBR emissive graph on linked scene cube, stable reference geometry, reuse and no viewport readback');
+      const redResult=await waitGraph('red','red',baseline.presented);
+      const linkedScene=await world('export');assert.equal((await legacyDescriptor(previewProject,asset,resource.path,descriptor([0,0,1]))).id,resource.id);
+      const blueResult=await waitGraph('blue','blue',redResult.presented);
+      assert.deepEqual(await world('export'),linkedScene,'Descriptor save does not edit the level');
+      assert.equal((await legacyDescriptor(previewProject,asset,resource.path,descriptor([1,0,0]))).id,resource.id);
+      const restoredResult=await waitGraph('red-restored','red',blueResult.presented);
+      assert.equal((await bridge.request('hwndStatus')).stats.framebufferReadBytes,0);assert.deepEqual(await world('export'),linkedScene);
+      Object.assign(diagnostic.baselineMaterialQA,{baseline:baseline.samples,red:redResult.samples,blue:blueResult.samples,restored:restoredResult.samples});
+      console.log('PASS Vulkan baseline descriptor: projected scene red/blue/restored, unchanged reference cubes, linked save, no viewport readback');
+      // MX.03c.2: real mixed Lit HWND scene. Keep the previously accepted
+      // descriptor QA above unchanged. Two MaterialX draws must have independent
+      // model/texture bindings even when ShaderGen produces identical GLSL.
+      for(let i=0;i<3;i++)await asset('reimportTexture',{id:mapIds[i],source:solidTga(mapNames[i],mapColors[i])});
+      const controlNames=['MX-VK-Control-Color','MX-VK-Control-Roughness','MX-VK-Control-Normal'],controlIds=[];
+      for(let i=0;i<3;i++){
+        const imported=await asset('importTexture',{folder:'',source:solidTga(controlNames[i],i===0?[10,30,220]:mapColors[i]),linear:i!==0});
+        const item=imported.find(x=>x.path===controlNames[i]+'.stratumtexture');assert.ok(item&&!item.error);controlIds.push(item.id);
+      }
+      const controlMX=await asset('createMaterialX',{folder:''});
+      let controlXml=mxXml;for(let i=0;i<3;i++)controlXml=controlXml.replace(mapIds[i],controlIds[i]);
+      await asset('materialxSave',{id:controlMX.id,expectedXml:(await asset('materialxRead',{id:controlMX.id})).originalXml,xml:controlXml});
+      const sourceA=(await asset('materialxGenerate',{id:mxAsset.id})).vulkan,sourceB=(await asset('materialxGenerate',{id:controlMX.id})).vulkan;
+      const sharedShader=sourceA.vertex===sourceB.vertex&&sourceA.fragment===sourceB.fragment;
+      await world('component',{id:center,key:'mesh',action:'update',values:{materialAsset:mxAsset.id}});
+      await world('component',{id:a,key:'mesh',action:'update',values:{materialAsset:controlMX.id}});
+      const mxSceneState=await world('export');
+      const mxCamera=await requestCamera('MaterialX mixed Lit scene',{mode:'lit',projection:'top',selection:[],focusRequest:2,previewLighting:false,shadowSize:0,sky:false,gameView:true},c=>c.projection==='top'&&JSON.stringify(c.frame)===JSON.stringify(graphCamera.frame));
+      diagnostic.materialXSceneQA={sharedShader,attempts:[],mapChanges:[]};
+      const colorDominant=(sample,channel)=>sample.rgb[channel]>35&&sample.rgb.every((value,i)=>i===channel||sample.rgb[channel]>value+12);
+      const regionDiff=(before,after,region)=>{
+        assert.deepEqual(before.crop,after.crop);let changed=0,total=0;
+        for(let y=region.top;y<region.bottom;y++)for(let x=region.left;x<region.right;x++){
+          const i=(y*after.crop.width+x)*4;total++;
+          if(Math.max(...[0,1,2].map(c=>Math.abs(before.pixels[i+c]-after.pixels[i+c])))>=3)changed++;
+        }
+        return {changed,total,fraction:changed/total};
+      };
+      const mxWait=async(label,ids,geometry,view,camera,expectedDraws,after,predicate)=>{
+        for(let attempt=0;attempt<10;attempt++){
+          await delay(attempt===0?300:500);const status=await bridge.request('hwndStatus');
+          const shot=await captureViewport(win,`-mx-scene-${label}-${attempt+1}`),regions=graphProbeRegions(geometry,ids,view,shot.crop),samples=measureGraphProbe(shot,regions);
+          const info={label,scene:status.stats.materialXScene,presented:status.stats.presented,samples,file:shot.file};diagnostic.materialXSceneQA.attempts.push(info);
+          assert.equal(status.stats.errors,0);assert.equal(status.stats.debugHigh,0);assert.equal(status.stats.framebufferReadBytes,0);
+          if(status.stats.presented>after&&status.camera?.configuration===camera.configuration&&status.camera.presented===status.stats.presented&&status.stats.mode==='lit'&&status.stats.overlayTriangles===0&&status.stats.materialXScene?.draws===expectedDraws&&status.stats.materialXScene.failures===0&&predicate({shot,regions,samples,status}))return {shot,regions,samples,status};
+        }
+        assert.fail(`MaterialX scene probe failed: ${label}; see projected pixels, draw/pipeline counters and PNGs in ${output}`);
+      };
+      const mxIds=[center,a,b];
+      const firstSceneMX=await mxWait('mixed-red',mxIds,graphGeometry,graphView,mxCamera,2,0,p=>colorDominant(p.samples[0],0)&&colorDominant(p.samples[1],2));
+      assert.equal(firstSceneMX.status.stats.materialXScene.pipelines,sharedShader?1:2,'Identical shader source must share one Vulkan pipeline');
+      let lastSceneMX=firstSceneMX;
+      for(const [i,rgb,channel] of [[0,[10,220,30],1],[1,[245,245,245],1],[2,[220,128,200],1]]){
+        await asset('reimportTexture',{id:mapIds[i],source:solidTga(mapNames[i],rgb)});
+        const prior=lastSceneMX;
+        const updated=await mxWait(`map-${i}`,mxIds,graphGeometry,graphView,mxCamera,2,prior.status.stats.presented,p=>{
+          const change=regionDiff(prior.shot,p.shot,p.regions[0]);
+          return change.changed>=Math.min(20,Math.ceil(change.total*.1))&&colorDominant(p.samples[0],channel)&&colorDominant(p.samples[1],2)&&p.regions.slice(1).every(region=>regionDiff(prior.shot,p.shot,region).fraction<.03);
+        });
+        assert.equal(updated.status.stats.materialXScene.compiles,firstSceneMX.status.stats.materialXScene.compiles,'Texture reimport must retain scene pipelines');
+        assert.deepEqual(await world('export'),mxSceneState,'Texture reimport does not edit World');
+        diagnostic.materialXSceneQA.mapChanges.push(regionDiff(prior.shot,updated.shot,updated.regions[0]));lastSceneMX=updated;
+      }
+      const mxSaved=await asset('materialxRead',{id:mxAsset.id});const changedMX=mxXml.replace('name="metalness" type="float" value="0.7"','name="metalness" type="float" value="0.0"');assert.notEqual(changedMX,mxXml);
+      await asset('materialxSave',{id:mxAsset.id,expectedXml:mxSaved.originalXml,xml:changedMX});
+      const changedScene=await mxWait('live-save',mxIds,graphGeometry,graphView,mxCamera,2,lastSceneMX.status.stats.presented,p=>regionDiff(lastSceneMX.shot,p.shot,p.regions[0]).changed>20&&p.regions.slice(1).every(region=>regionDiff(lastSceneMX.shot,p.shot,region).fraction<.03));
+      assert.deepEqual(await world('export'),mxSceneState,'Material save does not edit World');
+      // Top face of a box Brush is source face 1; the other faces keep their material.
+      await world('clear');
+      const brushMX=(await world('create',{name:'Vulkan MX Brush',components:{brush:{primitive:'box',size:[180,180,180],segments:16,operation:'add'}}})).affected;
+      await world('transform',{id:brushMX,position:[100,-120,0]});
+      await world('brushSurface',{id:brushMX,face:1,surface:{preset:'none',tint:[.5,.5,.5],repeat:[2,3],offset:[.2,.3],rotation:20,materialAsset:mxAsset.id}});
+      const brushState=await world('export');
+      const brushCamera=await requestCamera('MaterialX Brush top',{mode:'lit',projection:'top',selection:[],focusRequest:2,previewLighting:false,shadowSize:0,sky:false,gameView:true},c=>c.projection==='top');
+      const brushStatus=await bridge.request('hwndStatus');const brushView={width:brushStatus.stats.width,height:brushStatus.stats.height,ortho:true,camera:brushCamera.frame,viewport:{fov:51,up:brushCamera.up,showGrid:false}};
+      const brushGeometry=await world('selectionOutlines',{ids:[brushMX],view:brushView});
+      const greenBrush=await mxWait('brush-green',[brushMX],brushGeometry,brushView,brushCamera,1,changedScene.status.stats.presented,p=>colorDominant(p.samples[0],1));
+      await asset('reimportTexture',{id:mapIds[0],source:solidTga(mapNames[0],[220,30,10])});
+      const redBrush=await mxWait('brush-red',[brushMX],brushGeometry,brushView,brushCamera,1,greenBrush.status.stats.presented,p=>colorDominant(p.samples[0],0)&&regionDiff(greenBrush.shot,p.shot,p.regions[0]).changed>20);
+      assert.deepEqual(await world('export'),brushState,'Brush UVs and links survive material edits');
+      assert.equal(redBrush.status.stats.materialXScene.compiles,greenBrush.status.stats.materialXScene.compiles);
+      diagnostic.materialXSceneQA.brushChange=regionDiff(greenBrush.shot,redBrush.shot,redBrush.regions[0]);
+      console.log('PASS native MaterialX Vulkan World/Brush: mixed independent maps, projected pixels, live save, pipeline reuse, UV isolation and zero viewport readback',diagnostic.materialXSceneQA.mapChanges,diagnostic.materialXSceneQA.brushChange);
 
     }
     await bridge.close();
@@ -509,7 +617,7 @@ async function run(){
     win.destroy();
     for(let i=0;i<40&&!next.closed;++i)await delay(25);
     assert.equal(next.child.exitCode,0,'Bridge exits when its parent is destroyed');
-    return {result:'PASS',visual,first,clipped,scaled,log,cameraQA:diagnostic.cameraQA,pipelineQA:diagnostic.pipelineQA,cameraWaits:diagnostic.cameraWaits,attempts:diagnostic.attempts,pauseSamples:diagnostic.pauseSamples,sharedWorldQA:diagnostic.sharedWorldQA,materialPreviewQA:diagnostic.materialPreviewQA,graphExecutionQA:diagnostic.graphExecutionQA,pbrPreviewQA:diagnostic.pbrPreviewQA,pbrSceneQA:diagnostic.pbrSceneQA,selectionQA:diagnostic.selectionQA};
+    return {result:'PASS',visual,first,clipped,scaled,log,cameraQA:diagnostic.cameraQA,pipelineQA:diagnostic.pipelineQA,cameraWaits:diagnostic.cameraWaits,attempts:diagnostic.attempts,pauseSamples:diagnostic.pauseSamples,sharedWorldQA:diagnostic.sharedWorldQA,materialPreviewQA:diagnostic.materialPreviewQA,materialXPreviewQA:diagnostic.materialXPreviewQA,materialXSceneQA:diagnostic.materialXSceneQA,baselineMaterialQA:diagnostic.baselineMaterialQA,selectionQA:diagnostic.selectionQA};
   } finally {
     await bridge.close();
     if(next)await next.close();

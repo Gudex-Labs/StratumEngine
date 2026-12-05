@@ -10,6 +10,7 @@
   {"name":"pugixml","version":"1.9, bundled with MaterialX","license":"MIT","purpose":"Reading and writing MaterialX documents","profile":"Engine"},
   {"name":"DirectXTex","version":"may2026","license":"MIT","purpose":"Image decoding and texture processing","profile":"Engine"},
   {"name":"Vulkan Headers and Loader","version":"From the installed Vulkan SDK","license":"Apache-2.0","purpose":"Vulkan API declarations and driver dispatch","profile":"Vulkan"},
+  {"name":"SPIRV-Reflect","version":"From the installed Vulkan SDK","license":"Apache-2.0","purpose":"Reflecting MaterialX SPIR-V descriptor bindings and uniform offsets","profile":"Vulkan"},
   {"name":"Shaderc","version":"From the installed Vulkan SDK","license":"Apache-2.0","purpose":"Compiling GLSL to SPIR-V","profile":"Vulkan"},
   {"name":"glslang","version":"Bundled with SDK Shaderc","license":"BSD-3-Clause and additional notices","purpose":"GLSL front end","profile":"Vulkan"},
   {"name":"SPIRV-Tools and SPIRV-Headers","version":"Bundled with SDK Shaderc","license":"Apache-2.0 and MIT","purpose":"SPIR-V processing and format definitions","profile":"Vulkan"},

@@ -40,11 +40,11 @@
       "version": 1
     },
     {
-      "id": "stratum.graphics.graph_program",
+      "id": "stratum.graphics.materialx",
       "version": 1
     },
     {
-      "id": "stratum.graphics.graph_texture_draw",
+      "id": "stratum.graphics.materialx_scene",
       "version": 1
     }
   ]

@@ -8,7 +8,8 @@ const {Assets}=require('./assets.cjs');
 const {LevelSession}=require('./levels.cjs');
 const hwndPresentation=require('./hwnd-presentation.cjs');
 const {ProjectWindowLayout}=require('./project-window.cjs');
-let layout,materialEditor;
+let layout,textureEditor,mxEditor;
+const assetEditorOpen=()=>textureEditor?.active||textureEditor?.opening||mxEditor?.active||mxEditor?.opening;
 let generation=0,pendingDrag,lastHwndConfig,hwndDiagnosticKey;
 const parentEvents={move:0,resize:0,focus:0,blur:0,minimize:0,restore:0,show:0,hide:0,displayMetrics:0};
 function suspendSurface(){
@@ -166,10 +167,10 @@ app.whenReady().then(()=>{
       try{
         const asset=await assets.native('resolve',{id:session.id});
         if(pendingDrag!==session||level!==session.level||owner!==bridge||epoch!==pageEpoch||viewportTransition())return false;
-        if(!['primitive','brush','material'].includes(asset.kind))throw new Error('Unsupported viewport drop asset');
+        if(!['primitive','brush','material','materialx'].includes(asset.kind))throw new Error('Unsupported viewport drop asset');
         session.kind=asset.kind;
         // Only the native registry's validated material is forwarded to the child.
-        return await owner.request('hwndArmDrag',{token:session.token,...(asset.kind==='material'?{material:asset.material}:{})});
+        return await owner.request('hwndArmDrag',{token:session.token,...(asset.kind==='material'?{material:asset.material}:asset.kind==='materialx'?{materialx:true}:{})});
       }catch(error){if(pendingDrag===session)pendingDrag=undefined;if(owner!==bridge||epoch!==pageEpoch||viewportTransition())return false;throw error;}
     }
     if(m==='hwndConfigure'){
@@ -196,7 +197,7 @@ app.whenReady().then(()=>{
           if(!switching&&pendingDrag?.token===drop.token){
             const session=pendingDrag;pendingDrag=undefined;
             if(session.level===level&&performance.now()-session.created<30000&&assets){
-              const material=session.kind==='material';
+              const material=['material','materialx'].includes(session.kind);
               if(material&&(!Number.isSafeInteger(drop.entity)||drop.entity<=0))throw new Error('Drop a material onto a mesh surface');
               const state=await assets.action(material?'assign':'instantiate',material?{id:session.id,entity:drop.entity}:{id:session.id,drop:drop.placement});
               const blocked=backgroundCompletion(e,owner,epoch);if(blocked)return blocked;
@@ -240,13 +241,20 @@ app.whenReady().then(()=>{
   const displayChanged=()=>{++parentEvents.displayMetrics;restoreSurface();};
   screen.on('display-metrics-changed',displayChanged);
   win.once('closed',()=>screen.off('display-metrics-changed',displayChanged));
-  materialEditor=new (require('./material-editor.cjs').MaterialEditorWindow)({BrowserWindow,dialog,url:new URL("material-editor.html",startUrl).href,parent:win,owner:()=>project&&!switching&&!closing&&bridge&&!bridge.closed?assets:null});
-  ipcMain.handle('stratum:material-editor',(e,action,args)=>materialEditor.action(e,action,args));
+  textureEditor=new (require('./texture-editor.cjs').TextureEditorWindow)({BrowserWindow,dialog,url:new URL("texture-editor.html",startUrl).href,parent:win,owner:()=>project&&!switching&&!closing&&bridge&&!bridge.closed?assets:null});
+  mxEditor=new (require('./mx-editor.cjs').MxEditorWindow)({BrowserWindow,dialog,url:new URL('mx-editor.html',startUrl).href,parent:win,owner:()=>project&&!switching&&!closing&&bridge&&!bridge.closed?assets:null});
+  ipcMain.handle('stratum:mx-editor',(e,action,args)=>mxEditor.action(e,action,args));
+  ipcMain.handle('stratum:texture-editor',(e,action,args)=>textureEditor.action(e,action,args));
   ipcMain.handle('stratum:assets',(e,command,args)=>{
     sender(e);requireStable();
     if(!project||!assets||!bridge||bridge.closed)throw new Error('Asset registry unavailable');
-    if(command==='openMaterialEditor')return materialEditor.open(args);
-    if((materialEditor.active||materialEditor.opening)&&!['list','preview','assign','instantiate','openLevel'].includes(command))throw Error('Close Material Editor before changing project assets');
+    // Legacy material authoring is retired until the MaterialX replacement is installed.
+    if(['openMaterialEditor','material','updateMaterial','importMaterialX','exportMaterialX'].includes(command))throw Error('Legacy Material Editor retired; MaterialX migration pending');
+    if(command==='openTextureEditor'||command==='openMaterialXEditor'){
+      if(assetEditorOpen())throw Error('Close the current asset editor first');
+      return (command==='openTextureEditor'?textureEditor:mxEditor).open(args);
+    }
+    if((assetEditorOpen())&&!['list','preview','assign','instantiate','openLevel'].includes(command))throw Error('Close the asset editor before changing project assets');
     return assets.action(command,args);
   });
   ipcMain.handle('stratum:level',(e,command,args)=>{
@@ -265,7 +273,7 @@ app.whenReady().then(()=>{
     if(action==='get')return graphicsState();
     if(action!=='apply')throw new Error('Unknown graphics settings command');
     graphics.requireApi(api);requireStable();
-    if(materialEditor.active||materialEditor.opening)throw Error('Close Material Editor before switching graphics API');
+    if(assetEditorOpen())throw Error('Close the asset editor before switching graphics API');
     if(starting||projectBusy||checkingClose||closing||assets?.operationBusy)throw new Error('Wait for the current editor operation to finish');
     if(!fs.existsSync(graphics.bridgePath(root,nativeConfig,api)))throw new Error('Selected native bridge is not built. Build with -VulkanPreview first.');
     if(api===desiredApi&&bridge&&!bridge.closed&&activeApi===api){graphicsStore.write(api);graphicsWarning='';return {restart:false};}
@@ -305,7 +313,7 @@ app.whenReady().then(()=>{
       if(action==='remove'){requireManager();projects.remove(arg);return projects.list();}
       if(action==='settings'){if(!project)throw new Error('No open project.');return activate(updateProject(project,arg));}
       if(action==='reveal'){if(!project)throw new Error('No open project.');const current=readProject(project.manifestPath);if(current.id!==project.id)throw new Error('Project identity changed.');const err=await shell.openPath(current.root);if(err)throw new Error(err);return null;}
-      if(action==='close'){if(materialEditor.active||materialEditor.opening)throw Error('Close Material Editor first');if(starting)throw new Error('Wait for engine startup to finish');if(!project)return true;if(level&&!bridge?.closed&&!await level.run(()=>level.canReplace()))return false;level=null;assets=null;project=null;selectedParent=null;projectWarning='';try{await starting;}catch{}if(bridge)await graphics.stopBridge(bridge);bridge=undefined;activeApi=null;logs=[];win.setTitle('Stratum — Project Manager');layout.enterManager();return true;}
+      if(action==='close'){if(assetEditorOpen())throw Error('Close the asset editor first');if(starting)throw new Error('Wait for engine startup to finish');if(!project)return true;if(level&&!bridge?.closed&&!await level.run(()=>level.canReplace()))return false;level=null;assets=null;project=null;selectedParent=null;projectWarning='';try{await starting;}catch{}if(bridge)await graphics.stopBridge(bridge);bridge=undefined;activeApi=null;logs=[];win.setTitle('Stratum — Project Manager');layout.enterManager();return true;}
       throw new Error('Unknown project command');
     });
   });
@@ -315,8 +323,8 @@ app.whenReady().then(()=>{
   });}
   win.once('ready-to-show',()=>win.show());win.loadURL(startUrl).catch(e=>{log(e.message);app.quit();});
   win.on('close',e=>{
-    if(materialEditor.active){e.preventDefault();materialEditor.window.focus();return;}
-    if(materialEditor.opening){e.preventDefault();return;}
+    if(textureEditor.active||mxEditor.active){e.preventDefault();(textureEditor.active?textureEditor:mxEditor).window.focus();return;}
+    if(assetEditorOpen()){e.preventDefault();return;}
     if(switching||starting){e.preventDefault();return;}
     if(closing||!level||bridge?.closed){closing=true;return;}
     e.preventDefault();

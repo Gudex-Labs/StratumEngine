@@ -45,4 +45,14 @@ inline Json parse(const Json& data) {
         "Invalid material asset format or version");
     return validate(data.at("material"));
 }
+// Migration only: preserve the original graph document, display its stored
+// descriptor without interpreting any legacy nodes or executing shaders.
+inline Json read_legacy_descriptor(const Json& data) {
+    if (data.is_object() && data.contains("version") && data.at("version")==1) return parse(data);
+    require(data.is_object() && data.size()==4 && data.contains("format") && data.at("format")=="StratumMaterial" &&
+        data.contains("version") && data.at("version").is_number_integer() && data.at("version")==2 &&
+        data.contains("material") && data.contains("graph") && data.at("graph").is_object(),
+        "Invalid material asset format or version");
+    return validate(data.at("material"));
+}
 }

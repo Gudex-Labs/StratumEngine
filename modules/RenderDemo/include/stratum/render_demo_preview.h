@@ -20,8 +20,10 @@ typedef struct StratumDemoMaterialView {
 typedef struct StratumDemoMaterialViewFunctions {
     StratumResult (STRATUM_CALL *render)(void*,uint32_t primitive,uint32_t material,const float* tint,const char* texture,const StratumDemoMaterialView*,uint64_t tag,StratumRenderHandle*);
 } StratumDemoMaterialViewFunctions;
-#define STRATUM_DEMO_GRAPH_VIEW_ID "stratum.render.demo.graph_view"
-typedef struct StratumDemoGraphViewFunctions {
-    StratumResult (STRATUM_CALL *render)(void*,uint32_t primitive,uint32_t material,const float* tint,const char* texture,const StratumDemoMaterialView*,const char* graph,uint32_t graph_size,uint64_t tag,StratumRenderHandle*);
-} StratumDemoGraphViewFunctions;
+/* Native-only preview of an upstream ShaderGen report. No browser shader input. */
+#define STRATUM_DEMO_MX_PREVIEW_ID "stratum.render.demo.materialx_preview"
+typedef struct StratumDemoMxPreviewFunctions {
+    StratumResult (STRATUM_CALL *render)(void*,uint32_t primitive,const char* report,uint32_t bytes,
+        const StratumDemoMaterialView*,uint64_t tag,StratumRenderHandle*,uint32_t* compiled);
+} StratumDemoMxPreviewFunctions;
 #endif

@@ -26,7 +26,11 @@
       "version": 1
     },
     {
-      "id": "stratum.assets.material_graph",
+      "id": "stratum.assets.texture_settings",
+      "version": 1
+    },
+    {
+      "id": "stratum.assets.materialx",
       "version": 1
     }
   ]

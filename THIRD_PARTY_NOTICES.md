@@ -30,6 +30,8 @@ The [editor lockfile](UI/Electron/package-lock.json) lists the exact versions an
 - Vulkan Headers and Vulkan Loader. [Apache-2.0](https://github.com/KhronosGroup/Vulkan-Loader/blob/main/LICENSE.txt). Keep the notices supplied with the installed Vulkan SDK.
 - Shaderc, glslang, SPIRV-Tools and SPIRV-Headers. Shaderc and SPIRV-Tools use Apache-2.0. SPIRV-Headers uses MIT. glslang includes BSD-3-Clause and other notices. [Shaderc](https://github.com/google/shaderc/blob/main/LICENSE) · [glslang](https://github.com/KhronosGroup/glslang/blob/main/LICENSE.txt) · [SPIRV-Tools](https://github.com/KhronosGroup/SPIRV-Tools/blob/main/LICENSE) · [SPIRV-Headers](https://github.com/KhronosGroup/SPIRV-Headers/blob/main/LICENSE).
 
+- SPIRV-Reflect (from the installed Vulkan SDK). [Apache-2.0](third_party/licenses/SPIRV-Reflect.txt). [Upstream source and notices](https://github.com/KhronosGroup/SPIRV-Reflect). SDK source files retain their original copyright and license headers; preserve the notices from the installed SDK when distributing the Vulkan bridge.
+
 The [native component list](third_party/components.json) supplies the license information shown in the editor.
 
 SDL, JSON, MaterialX and DirectXTex are pinned in [dependencies.lock.json](cmake/dependencies.lock.json). [Khronos pins and hashes](third_party/khronos/README.md) are verified by the Renderer build. Build options are set in [Dependencies.cmake](cmake/Dependencies.cmake). Upstream files retain their original bytes.

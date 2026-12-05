@@ -1,3 +1,4 @@
+#include <stratum/materialx_environment.hpp>
 #include "device.hpp"
 
 #include <algorithm>
@@ -63,6 +64,23 @@ StratumResult Device::mesh(const StratumMeshDesc* d,StratumRenderHandle* out) {
     if(ib) ++ib->references;
     return STRATUM_OK;
 }
+StratumResult Device::mx_mesh(const StratumMxMeshDesc* d,StratumRenderHandle* out) {
+    if(active_)return STRATUM_WRONG_STATE;
+    if(!d||!out||d->base.size!=sizeof(StratumMxMeshDesc)||d->base.topology!=STRATUM_TRIANGLES)return STRATUM_INVALID;
+    auto base=d->base;base.size=sizeof(base);
+    if(!ValidMesh(base)||base.color==STRATUM_NO_ATTRIBUTE)return STRATUM_INVALID;
+    const uint32_t offsets[]{base.position,base.normal,base.uv,base.color,d->tangent,d->bitangent};
+    const uint32_t sizes[]{12,12,8,16,12,12};
+    for(unsigned i=4;i<6;++i){
+        if(offsets[i]%4||!Fits(base.stride,offsets[i],sizes[i]))return STRATUM_INVALID;
+        for(unsigned j=0;j<i;++j)if(offsets[i]<offsets[j]+sizes[j]&&offsets[j]<offsets[i]+sizes[i])return STRATUM_INVALID;
+    }
+    StratumRenderHandle handle{};const auto status=mesh(&base,&handle);if(status!=STRATUM_OK)return status;
+    auto* m=meshes_.get(handle);
+    for(GLuint i=4;i<6;++i){gl_.EnableVertexArrayAttrib(m->vao.id,i);gl_.VertexArrayAttribFormat(m->vao.id,i,3,GL_FLOAT,GL_FALSE,offsets[i]);gl_.VertexArrayAttribBinding(m->vao.id,i,0);}
+    if(!check("Configure MaterialX tangent streams")){(void)destroy(handle);return STRATUM_FAILED;}
+    m->materialx=true;*out=handle;return STRATUM_OK;
+}
 StratumResult Device::texture(const StratumTextureDesc* d,StratumRenderHandle* out) {
     if(active_) return STRATUM_WRONG_STATE;
     if(!d || !out || !ValidTexture(*d,info_.max_texture)) return STRATUM_INVALID;
@@ -88,12 +106,20 @@ StratumResult Device::texture(const StratumTextureDesc* d,StratumRenderHandle* o
                           GL_RGBA,hdr?GL_HALF_FLOAT:GL_UNSIGNED_BYTE,d->rgba);
     gl_.PixelStorei(GL_UNPACK_ALIGNMENT,align);gl_.PixelStorei(GL_UNPACK_ROW_LENGTH,row);
     if(levels>1) gl_.GenerateTextureMipmap(t.name.id);
-    const auto min=levels>1?(d->linear_filter?GL_LINEAR_MIPMAP_LINEAR:GL_NEAREST_MIPMAP_NEAREST):
-                            (d->linear_filter?GL_LINEAR:GL_NEAREST);
+    const auto sampler=texture_sampler(*d);
+    const auto min=levels>1?(sampler.filter==2?GL_LINEAR_MIPMAP_LINEAR:sampler.filter==1?GL_LINEAR_MIPMAP_NEAREST:GL_NEAREST_MIPMAP_NEAREST):
+                            (sampler.filter?GL_LINEAR:GL_NEAREST);
     gl_.TextureParameteri(t.name.id,GL_TEXTURE_MIN_FILTER,min);
-    gl_.TextureParameteri(t.name.id,GL_TEXTURE_MAG_FILTER,d->linear_filter?GL_LINEAR:GL_NEAREST);
-    gl_.TextureParameteri(t.name.id,GL_TEXTURE_WRAP_S,d->repeat?GL_REPEAT:GL_CLAMP_TO_EDGE);
-    gl_.TextureParameteri(t.name.id,GL_TEXTURE_WRAP_T,d->repeat?GL_REPEAT:GL_CLAMP_TO_EDGE);
+    gl_.TextureParameteri(t.name.id,GL_TEXTURE_MAG_FILTER,sampler.filter?GL_LINEAR:GL_NEAREST);
+    const auto wrap=[](uint32_t mode){return mode==2?GL_MIRRORED_REPEAT:mode==1?GL_REPEAT:GL_CLAMP_TO_EDGE;};
+    gl_.TextureParameteri(t.name.id,GL_TEXTURE_WRAP_S,wrap(sampler.addressU));
+    gl_.TextureParameteri(t.name.id,GL_TEXTURE_WRAP_T,wrap(sampler.addressV));
+    if(sampler.anisotropy>1&&sampler.filter){
+        bool supported=info_.gl_major>4||(info_.gl_major==4&&info_.gl_minor>=6);
+        GLint count{};gl_.GetIntegerv(GL_NUM_EXTENSIONS,&count);
+        for(GLint i=0;i<count&&!supported;++i){const auto* e=reinterpret_cast<const char*>(gl_.GetStringi(GL_EXTENSIONS,i));supported=e&&(std::strcmp(e,"GL_EXT_texture_filter_anisotropic")==0||std::strcmp(e,"GL_ARB_texture_filter_anisotropic")==0);}
+        if(supported){GLfloat max{};gl_.GetFloatv(0x84FF,&max);gl_.TextureParameterf(t.name.id,0x84FE,std::clamp(float(sampler.anisotropy),1.f,std::max(1.f,max)));}
+    }
     label(t.name,"Stratum texture");
     if(!check("Upload Texture2D")) return STRATUM_FAILED;
     *out=textures_.insert(std::move(t));
@@ -106,6 +132,60 @@ StratumResult Device::program(const char* vs,const char* fs,StratumRenderHandle*
     if(!check("Allocate GLSL program")) return STRATUM_FAILED;
     *out=programs_.insert(std::move(p));
     return STRATUM_OK;
+}
+StratumResult Device::mx_program(const StratumMxProgramDesc* d,StratumRenderHandle* out) {
+    if(active_)return STRATUM_WRONG_STATE;
+    if(!d||d->size!=sizeof(*d)||!out||!d->vertex||!d->fragment||d->texture_count>STRATUM_MX_TEXTURE_LIMIT||(d->texture_count&&!d->sampler_names))return STRATUM_INVALID;
+    const std::string vertex(d->vertex),fragment(d->fragment);
+    if(vertex.empty()||fragment.empty()||vertex.size()+fragment.size()>400000)return STRATUM_INVALID;
+    std::vector<std::string> names;
+    for(uint32_t i=0;i<d->texture_count;++i){
+        if(!d->sampler_names[i])return STRATUM_INVALID;
+        std::string name(d->sampler_names[i]);
+        if(name.empty()||name.size()>128||!std::ranges::all_of(name,[](char c){return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_';})||std::ranges::find(names,name)!=names.end())return STRATUM_INVALID;
+        names.push_back(std::move(name));
+    }
+    GLint units{};gl_.GetIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS,&units);if(d->texture_count>static_cast<uint32_t>(std::max(0,units)))return STRATUM_INVALID;
+    Program p{link("MaterialX.vert","MaterialX.frag",&fragment,&vertex)};
+    const auto id=p.name.id;
+    constexpr std::array attribs{"i_position","i_normal","i_texcoord_0","i_color_0","i_tangent","i_bitangent"};
+    constexpr std::array<GLenum,6> types{GL_FLOAT_VEC3,GL_FLOAT_VEC3,GL_FLOAT_VEC2,GL_FLOAT_VEC4,GL_FLOAT_VEC3,GL_FLOAT_VEC3};
+    GLint count{};gl_.GetProgramiv(id,GL_ACTIVE_ATTRIBUTES,&count);
+    for(GLuint i=0;i<static_cast<GLuint>(count);++i){
+        char name[256]{};GLsizei length{};GLint size{};GLenum type{};gl_.GetActiveAttrib(id,i,sizeof(name),&length,&size,&type,name);
+        const auto it=std::ranges::find(attribs,std::string_view(name,static_cast<size_t>(length)));
+        if(it==attribs.end()||size!=1||type!=types[static_cast<size_t>(it-attribs.begin())]||gl_.GetAttribLocation(id,name)!=it-attribs.begin())throw std::invalid_argument("Unsupported MaterialX vertex input");
+    }
+    // Validate actual active sampler interfaces; no arbitrary sampler types or unbound resources.
+    gl_.GetProgramiv(id,GL_ACTIVE_UNIFORMS,&count);
+    for(GLuint i=0;i<static_cast<GLuint>(count);++i){
+        char name[256]{};GLsizei length{};GLint size{};GLenum type{};gl_.GetActiveUniform(id,i,sizeof(name),&length,&size,&type,name);
+        const std::string_view key(name,static_cast<size_t>(length));
+        if(key.starts_with("u_")){
+            constexpr std::array known{"u_worldMatrix","u_viewProjectionMatrix","u_worldInverseTransposeMatrix","u_viewPosition","u_numActiveLightSources","u_lightData[0].type","u_lightData[0].direction","u_lightData[0].color","u_lightData[0].intensity","u_envMatrix","u_envRadiance","u_envIrradiance","u_envRadianceMips","u_envRadianceSamples","u_envLightIntensity","u_refractionTwoSided"};
+            if(std::ranges::find(known,key)==known.end())throw std::invalid_argument("Unsupported MaterialX private runtime uniform");
+        }
+        switch(type){
+        case GL_FLOAT:case GL_FLOAT_VEC2:case GL_FLOAT_VEC3:case GL_FLOAT_VEC4:case GL_INT:case GL_BOOL:case GL_FLOAT_MAT3:case GL_FLOAT_MAT4:break;
+        case GL_SAMPLER_2D:{const auto it=std::ranges::find(names,key);if(it==names.end()||size!=1)throw std::invalid_argument("Unbound MaterialX texture sampler");break;}
+        default:throw std::invalid_argument("Unsupported MaterialX uniform type");
+        }
+    }
+    const auto loc=[&](const char* key){return gl_.GetUniformLocation(id,key);};
+    p.vp=loc("u_viewProjectionMatrix");p.model=loc("u_worldMatrix");p.normal=loc("u_worldInverseTransposeMatrix");p.eye=loc("u_viewPosition");
+    p.mx_light_count=loc("u_numActiveLightSources");p.mx_light_type=loc("u_lightData[0].type");p.mx_light_direction=loc("u_lightData[0].direction");p.mx_light_color=loc("u_lightData[0].color");p.mx_light_intensity=loc("u_lightData[0].intensity");
+    if(p.vp<0||p.model<0)throw std::invalid_argument("MaterialX world/camera contract missing");
+    for(uint32_t i=0;i<d->texture_count;++i){const auto at=loc(names[i].c_str());if(at>=0)gl_.ProgramUniform1i(id,at,static_cast<GLint>(i));}
+    // MaterialX FIS environment uniforms, shared with the Vulkan reflection path.
+    const auto envMatrix=stratum::math::Mat4::Identity();
+    gl_.ProgramUniformMatrix4fv(id,loc("u_envMatrix"),1,GL_FALSE,envMatrix.data());
+    gl_.ProgramUniform1i(id,loc("u_envRadianceMips"),stratum::mxenv::mips);
+    gl_.ProgramUniform1i(id,loc("u_envRadianceSamples"),stratum::mxenv::samples);
+    gl_.ProgramUniform1f(id,loc("u_envLightIntensity"),stratum::mxenv::intensity);
+    gl_.ProgramUniform1i(id,loc("u_refractionTwoSided"),0);
+    p.materialx=true;p.mx_texture_count=d->texture_count;
+    if(!check("Link MaterialX ShaderGen program"))return STRATUM_FAILED;
+    *out=programs_.insert(std::move(p));return STRATUM_OK;
 }
 std::optional<Target> Device::make_target(uint32_t w,uint32_t h) {
     Target t{Name(gl_,GL_FRAMEBUFFER),Name(gl_,GL_TEXTURE),Name(gl_,GL_RENDERBUFFER),
@@ -194,7 +274,7 @@ StratumResult Device::destroy(StratumRenderHandle h) {
         }
         break;
     case STRATUM_TEXTURE: if(textures_.erase(h)) return STRATUM_OK; break;
-    case STRATUM_PROGRAM: if(graph_cache_.owns(h))return STRATUM_BUSY; if(programs_.erase(h)) return STRATUM_OK; break;
+    case STRATUM_PROGRAM: if(programs_.erase(h)) return STRATUM_OK; break;
     case STRATUM_TARGET: if(targets_.erase(h)) return STRATUM_OK; break;
     }
     return STRATUM_NOT_FOUND;

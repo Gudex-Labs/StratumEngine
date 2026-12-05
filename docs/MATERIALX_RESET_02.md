@@ -1,0 +1,11 @@
+# MX.01 — Native material reset
+
+Apply after Stratum_MaterialX_Reset_01_Legacy_Editor.patch (and Completion Pack 01 Hotfix 01).
+
+Retired the old graph schema evaluator, shader generator, limited MaterialX adapter, graph-specific native services, preview dispatch, GL program cache and Vulkan generated-pipeline path. The general geometry/render passes, texture and sampler pipeline, texture editor, stable asset identifiers, World and Brush remain. The old .stratummaterial files are not deleted or rewritten. Version 1 and version 2 cached descriptors are read-only; the latter's graph is not evaluated. Old creation/update/import/export RPCs explicitly reject operations. This is a transitional baseline, not a functional new material editor. Advanced appearance from old graphs is not preserved by the descriptor-only rendering path.
+
+Removed tests that solely tested retired implementations; retained baseline scene, texture, resource and pixel checks. Test-only legacy asset fixtures create/update descriptors in isolated QA projects, not through product authoring APIs. Added a read-only descriptor contract test and upstream MaterialX smoke test (native XML round trip, Standard Surface, distinct image nodes for base color, roughness and normal, normalmap node, both GLSL generators). All upstream standard libraries are packaged intact. This smoke test demonstrates source generation only, not native GPU execution. MaterialX remains pinned to the existing audited 1.39.4 archive.
+
+Local checks: 100 Node.js tests; portable C++ descriptor/texture validation, renderer descriptors/geometry, three World/RenderDemo/Vulkan CPU provider tests, real MaterialX GLSL generation. MSVC, full TypeScript typecheck, native Windows GPU/GUI checks require user acceptance. No change to existing user project files is performed by this patch.
+
+Next: MX.02 native MaterialX document assets and upstream ShaderGen integration, then MX.03 native GPU execution. Do not bring back the retired graph compiler. The next editor must create assets directly in Content Browser with inline naming, then open them on demand; normal/albedo/roughness maps must connect through MaterialX's real typed nodes and the actual renderer.

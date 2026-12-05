@@ -1,5 +1,5 @@
 import React,{useState} from 'react';
-import {materialPresets,materialSwatch,type Material} from './MaterialDialog';
+import {materialPresets,materialSwatch,type Material} from './legacy-material';
 import type {Asset} from './ContentBrowser';
 export type Surface=Material&{materialAsset?:string;repeat:[number,number];offset:[number,number];rotation:number};
 export type SurfaceOverride={face:number;surface:Surface};
@@ -14,7 +14,7 @@ export function SurfacePanel({face,current,assets,apply,reset}:{face:number;curr
  const textures=assets.filter(a=>a.kind==='texture'&&a.root==='project'&&!a.missing&&!a.error);
  const valid=(values:string[],min:number,max:number)=>values.every(v=>v.trim()!==''&&Number.isFinite(Number(v))&&Number(v)>=min&&Number(v)<=max);
  const canApply=valid(repeat,.01,100)&&valid(offset,-100,100)&&valid([rotation],-360,360);
- const choices=assets.filter(a=>a.root==='project'&&a.kind==='material'&&a.material&&!a.missing&&!a.error);
+ const choices=assets.filter(a=>a.root==='project'&&(a.kind==='materialx'||(a.kind==='material'&&a.material))&&!a.missing&&!a.error);
  function pair(label:string,values:string[],setValues:React.Dispatch<React.SetStateAction<string[]>>,min:number,max:number){
   return <div className="prop"><span>{label} U/V</span><div className="xyz">{values.map((v,i)=><input key={i} aria-label={label+' '+['U','V'][i]} type="number" min={min} max={max} step="any" value={v} onChange={e=>setValues(old=>old.map((n,j)=>i===j?e.target.value:n))}/>)}</div></div>;
  }

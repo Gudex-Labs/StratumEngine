@@ -35,10 +35,9 @@ function(stratum_add_materialx)
         DOWNLOAD_EXTRACT_TIMESTAMP FALSE EXCLUDE_FROM_ALL SYSTEM)
     FetchContent_MakeAvailable(MaterialX)
     foreach(config IN LISTS CMAKE_CONFIGURATION_TYPES)
-        file(COPY "${materialx_SOURCE_DIR}/libraries/stdlib" "${materialx_SOURCE_DIR}/libraries/targets"
+        # Package upstream library definitions AND shader implementations intact.
+        file(COPY "${materialx_SOURCE_DIR}/libraries/"
             DESTINATION "${CMAKE_BINARY_DIR}/bin/${config}/materialx/libraries")
-        file(COPY "${materialx_SOURCE_DIR}/libraries/bxdf/standard_surface.mtlx"
-            DESTINATION "${CMAKE_BINARY_DIR}/bin/${config}/materialx/libraries/bxdf")
         file(COPY "${materialx_SOURCE_DIR}/LICENSE" "${materialx_SOURCE_DIR}/THIRD-PARTY.md"
             DESTINATION "${CMAKE_BINARY_DIR}/bin/${config}/materialx")
     endforeach()

@@ -18,7 +18,6 @@ Mat4 matrix(const float (&data)[16]) noexcept {
 void Device::reset_state() noexcept {
     gl_.BindFramebuffer(GL_FRAMEBUFFER,0);
     gl_.BindVertexArray(0);gl_.BindTextureUnit(0,0);gl_.BindTextureUnit(1,0);gl_.BindTextureUnit(2,0);gl_.BindTextureUnit(3,0);gl_.UseProgram(0);
-    for(uint32_t slot=0;slot<STRATUM_GRAPH_EXTRA_TEXTURES;++slot)gl_.BindTextureUnit(4+slot,0);
     gl_.PolygonMode(GL_FRONT_AND_BACK,GL_FILL);gl_.FrontFace(GL_CCW);
     gl_.Disable(GL_DEPTH_TEST);gl_.Disable(GL_CULL_FACE);gl_.Disable(GL_BLEND);
     gl_.Disable(GL_SCISSOR_TEST);gl_.Disable(GL_FRAMEBUFFER_SRGB);gl_.Disable(GL_MULTISAMPLE);
@@ -81,9 +80,6 @@ StratumResult Device::begin(const StratumRenderFrame* in) {
     guard.ok=true;return STRATUM_OK;
 }
 StratumResult Device::draw(const StratumDraw* d) {
-    return draw_graph_textures(d,nullptr,0);
-}
-StratumResult Device::draw_graph_textures(const StratumDraw* d,const StratumRenderHandle* textures,uint32_t count) {
     if(!active_) return STRATUM_WRONG_STATE;
     if(!d || d->size!=sizeof(*d) || d->mode<STRATUM_LIT || d->mode>STRATUM_DEPTH ||
        !finite(d->tint) || !IsFinite(d->specular) || d->specular<0 || d->specular>1 ||
@@ -92,13 +88,7 @@ StratumResult Device::draw_graph_textures(const StratumDraw* d,const StratumRend
     const auto* tex=d->texture?textures_.get(d->texture):nullptr;
     const auto* program=d->program?programs_.get(d->program):&material_;
     if(!mesh || (d->texture&&!tex) || !program) return STRATUM_NOT_FOUND;
-    if(count>STRATUM_GRAPH_EXTRA_TEXTURES||count!=program->graph_extra_textures||(count&&!textures))return STRATUM_INVALID;
-    std::array<GLuint,STRATUM_GRAPH_EXTRA_TEXTURES> names{};
-    for(uint32_t slot=0;slot<count;++slot){
-        const auto* texture=textures_.get(textures[slot]);
-        if(!texture)return STRATUM_NOT_FOUND;
-        names[slot]=texture->name.id;
-    }
+    if(program->materialx)return STRATUM_INVALID;
     const auto model=matrix(d->model);
     if(!IsAffine(model)) return STRATUM_INVALID;
     auto normal=Mat3::Identity();
@@ -129,7 +119,6 @@ StratumResult Device::draw_graph_textures(const StratumDraw* d,const StratumRend
     if(program->cascade_params>=0)gl_.ProgramUniform4fv(p,program->cascade_params,3,cascade_params_.data());
     if(program->shadow_forward>=0)gl_.ProgramUniform3fv(p,program->shadow_forward,1,shadow_forward_.data());
     for(uint32_t i=0;i<3;++i)gl_.BindTextureUnit(1+i,i<cascades?shadow_depths_[i].id:0);
-    for(uint32_t slot=0;slot<count;++slot)gl_.BindTextureUnit(4+slot,names[slot]);
     gl_.BindTextureUnit(0,tex?tex->name.id:0);gl_.BindVertexArray(mesh->vao.id);
     if(lines) gl_.Disable(GL_CULL_FACE);
     else gl_.Enable(GL_CULL_FACE);
@@ -138,10 +127,39 @@ StratumResult Device::draw_graph_textures(const StratumDraw* d,const StratumRend
     gl_.PolygonMode(GL_FRONT_AND_BACK,!lines&&d->mode==STRATUM_WIREFRAME?GL_LINE:GL_FILL);
     if(mesh->indices) gl_.DrawElements(mesh->primitive,mesh->count,GL_UNSIGNED_INT,nullptr);
     else gl_.DrawArrays(mesh->primitive,0,mesh->count);
-    ++stats_.draws;if(program->graph_program)++graph_cache_.draws;
+    ++stats_.draws;
     if(lines) stats_.lines+=static_cast<uint32_t>(mesh->count/2);
     else stats_.triangles+=static_cast<uint32_t>(mesh->count/3);
     return STRATUM_OK;
+}
+StratumResult Device::mx_draw(const StratumMxDraw* packet) {
+    if(!active_)return STRATUM_WRONG_STATE;
+    if(!packet||packet->base.size!=sizeof(StratumMxDraw)||packet->base.mode!=STRATUM_LIT||packet->base.texture||packet->texture_count>STRATUM_MX_TEXTURE_LIMIT)return STRATUM_INVALID;
+    const auto& d=packet->base;const auto* mesh=meshes_.get(d.mesh);const auto* program=programs_.get(d.program);
+    if(!mesh||!program||!mesh->materialx||!program->materialx||program->mx_texture_count!=packet->texture_count)return STRATUM_INVALID;
+    std::array<GLuint,STRATUM_MX_TEXTURE_LIMIT> textureNames{};
+    for(uint32_t i=0;i<packet->texture_count;++i){auto* t=textures_.get(packet->textures[i]);if(!t)return STRATUM_NOT_FOUND;textureNames[i]=t->name.id;}
+    const auto model=matrix(d.model);if(!IsAffine(model))return STRATUM_INVALID;
+    const auto n=TryNormalMatrix(model);if(!n)return STRATUM_INVALID;
+    const auto normal4=FromLinear(*n);const auto p=program->name.id;
+    if(stats_.draws==UINT32_MAX||stats_.triangles>UINT32_MAX-static_cast<uint32_t>(mesh->count/3))return STRATUM_INVALID;
+    gl_.UseProgram(p);
+    gl_.ProgramUniformMatrix4fv(p,program->vp,1,GL_FALSE,frame_.view_projection);
+    gl_.ProgramUniformMatrix4fv(p,program->model,1,GL_FALSE,d.model);
+    gl_.ProgramUniformMatrix4fv(p,program->normal,1,GL_FALSE,normal4.data());
+    gl_.ProgramUniform3fv(p,program->eye,1,frame_.eye);
+    const float direction[]{-frame_.light[0],-frame_.light[1],-frame_.light[2]},white[]{1,1,1};
+    gl_.ProgramUniform1i(p,program->mx_light_count,1);gl_.ProgramUniform1i(p,program->mx_light_type,1);
+    gl_.ProgramUniform3fv(p,program->mx_light_direction,1,direction);gl_.ProgramUniform3fv(p,program->mx_light_color,1,white);
+    gl_.ProgramUniform1f(p,program->mx_light_intensity,2.f);
+    for(uint32_t i=0;i<packet->texture_count;++i)gl_.BindTextureUnit(i,textureNames[i]);
+    gl_.BindVertexArray(mesh->vao.id);gl_.Enable(GL_CULL_FACE);gl_.DepthMask(GL_TRUE);
+    gl_.FrontFace(Determinant(LinearPart(model))<0?GL_CW:GL_CCW);gl_.PolygonMode(GL_FRONT_AND_BACK,GL_FILL);
+    if(mesh->indices)gl_.DrawElements(mesh->primitive,mesh->count,GL_UNSIGNED_INT,nullptr);
+    else gl_.DrawArrays(mesh->primitive,0,mesh->count);
+    for(uint32_t i=0;i<packet->texture_count;++i)gl_.BindTextureUnit(i,0);
+    ++stats_.draws;stats_.triangles+=static_cast<uint32_t>(mesh->count/3);
+    return check("Draw MaterialX ShaderGen")?STRATUM_OK:STRATUM_FAILED;
 }
 StratumResult Device::editor_grid(const StratumEditorGridDesc* desc) {
     if(!active_)return STRATUM_WRONG_STATE;

@@ -1,8 +1,7 @@
 #pragma once
 #include "dispatch.hpp"
 #include "validation.hpp"
-#include "graph_program_cache.hpp"
-#include <stratum/graph_program.h>
+#include <stratum/materialx_graphics.h>
 #include <stratum/editor_grid.h>
 #include <stratum/render_pipeline.h>
 #include <stratum/editor_lighting.h>
@@ -31,7 +30,7 @@ struct Name {
     void reset() noexcept;
 };
 struct Buffer { Name name; uint64_t bytes{}; bool dynamic{}; uint32_t references{}; std::vector<uint32_t> indices; };
-struct Mesh { Name vao; StratumRenderHandle vertices{},indices{}; GLenum primitive{}; GLsizei count{}; bool color{}; };
+struct Mesh { Name vao; StratumRenderHandle vertices{},indices{}; GLenum primitive{}; GLsizei count{}; bool color{},materialx{}; };
 struct Texture { Name name; uint64_t bytes{}; };
 struct MultisampleTarget { Name frame,color,depth; uint32_t samples{}; };
 struct Target {
@@ -41,8 +40,9 @@ struct Target {
 struct Program {
     Name name;
     GLint vp{},model{},normal{},colored{},texture{},textured{},lit{},tint{},eye{},light{},specular{},shininess{};
-    bool world_mapping{},graph_program{};
-    uint32_t graph_extra_textures{};
+    bool world_mapping{}, materialx{};
+    uint32_t mx_texture_count{};
+    GLint mx_light_count{-1},mx_light_type{-1},mx_light_direction{-1},mx_light_color{-1},mx_light_intensity{-1};
     GLint preview{-1},shadow{-1},light_vp{-1},cascade_count{-1},cascade_vp{-1},cascade_params{-1},shadow_forward{-1};
 };
 struct Timing { Name query; uint64_t tag{}; bool pending{}; };
@@ -59,15 +59,14 @@ public:
     StratumResult mesh(const StratumMeshDesc*,StratumRenderHandle*);
     StratumResult texture(const StratumTextureDesc*,StratumRenderHandle*);
     StratumResult program(const char*,const char*,StratumRenderHandle*);
-    StratumResult graph_batch();
-    StratumResult graph_program(const char*,uint32_t,uint32_t,StratumRenderHandle*);
-    StratumResult graph_stats(StratumGraphProgramStats*);
+    StratumResult mx_mesh(const StratumMxMeshDesc*,StratumRenderHandle*);
+    StratumResult mx_program(const StratumMxProgramDesc*,StratumRenderHandle*);
+    StratumResult mx_draw(const StratumMxDraw*);
     StratumResult target(uint32_t,uint32_t,StratumRenderHandle*);
     StratumResult resize(StratumRenderHandle,uint32_t,uint32_t);
     StratumResult destroy(StratumRenderHandle);
     StratumResult begin(const StratumRenderFrame*);
     StratumResult draw(const StratumDraw*);
-    StratumResult draw_graph_textures(const StratumDraw*,const StratumRenderHandle*,uint32_t);
     StratumResult end(uint32_t,uint32_t);
     StratumResult editor_grid(const StratumEditorGridDesc*);
     StratumResult read(StratumRenderHandle,uint8_t*,uint64_t);
@@ -88,8 +87,8 @@ private:
     void label(const Name&,const char*) noexcept;
     Name compile(GLenum,const char*);
     Name compile_text(GLenum,const char*,const std::string&);
-    Name link(const char*,const char*,const std::string* generated=nullptr);
-    Program scene_program(const char*,const char*,const std::string* generated=nullptr,bool graph_mapping=false);
+    Name link(const char*,const char*,const std::string* generated=nullptr,const std::string* generatedVertex=nullptr);
+    Program scene_program(const char*,const char*);
     std::optional<Target> make_target(uint32_t,uint32_t);
     std::optional<MultisampleTarget> make_multisample(uint32_t,uint32_t,uint32_t);
     uint32_t choose_samples(const Target&,uint32_t) const noexcept;
@@ -113,8 +112,6 @@ private:
     Pool<Program,STRATUM_PROGRAM> programs_;
     Pool<Target,STRATUM_TARGET> targets_;
     Program material_;
-    GraphProgramCache graph_cache_;
-    std::string graph_scene_source_;
     Name present_,resolve_,empty_vao_,grid_;
     GLint resolve_exposure_{},resolve_fxaa_{},resolve_preview_{};
     Name shadow_program_,sky_program_;

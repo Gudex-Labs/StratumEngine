@@ -25,4 +25,14 @@ typedef struct StratumTextureImageFunctions {
     uint64_t (STRATUM_CALL *revision)(void*);
     StratumResult (STRATUM_CALL *get)(void*,const char*,StratumTextureImageReply,void*);
 } StratumTextureImageFunctions;
+/* Authoring settings are persisted separately from original pixels. */
+#define STRATUM_TEXTURE_SETTINGS_ID "stratum.assets.texture_settings"
+enum { STRATUM_FILTER_NEAREST=0, STRATUM_FILTER_BILINEAR=1, STRATUM_FILTER_TRILINEAR=2 };
+enum { STRATUM_ADDRESS_CLAMP=0, STRATUM_ADDRESS_REPEAT=1, STRATUM_ADDRESS_MIRROR=2 };
+typedef struct StratumTextureSettings {
+    uint32_t mipmaps, filter, address_u, address_v, max_size, flip_green, anisotropy;
+} StratumTextureSettings;
+typedef struct StratumTextureSettingsFunctions {
+    StratumResult (STRATUM_CALL *get)(void*,const char*,StratumTextureSettings*);
+} StratumTextureSettingsFunctions;
 #endif

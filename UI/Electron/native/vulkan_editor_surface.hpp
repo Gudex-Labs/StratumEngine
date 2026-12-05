@@ -74,7 +74,6 @@ public:
         gpu_->settings(aa_,exposure_);gpu_->lightingSettings(shadow_,sky_,grid);
         gpu_->externalFrame(std::move(next),editorVp(w,h,vec3(eye),vec3(look),vec3(up),half,fov,ortho_),vec3(eye),w,h,ortho_,mode=="wireframe",lighting_,grid,plane,overlay);
     }
-    nlohmann::json graphStats()const{return gpu_->graphStats();}
     nlohmann::json stats(const char* version)const{
         const unsigned samples=gpu_->effectiveSamples(),active=samples>1?samples:gpu_->effectiveFxaa()?1u:0u;
         const uint32_t features=STRATUM_GRAPHICS_HDR|STRATUM_GRAPHICS_FXAA|STRATUM_GRAPHICS_SHADOWS|STRATUM_GRAPHICS_GRID|(gpu_->timerSupported()?STRATUM_GRAPHICS_TIMESTAMPS:0u);
@@ -82,6 +81,7 @@ public:
           {"draws",gpu_->draws()},{"triangles",gpu_->triangles()},{"frames",gpu_->frames()},{"errors",gpu_->errors()},{"debugHigh",gpu_->errors()},{"storageBytes",gpu_->storageBytes()},{"storageEstimate",true},{"swapchainGenerations",gpu_->generations()},
           {"pipeline",{{"sceneColor","RGBA16F"},{"displayColor","SRGB8_ALPHA8"},{"requestedAA",aa_},{"activeAA",active},{"samples",samples},{"exposureEV",exposure_}}},
           {"lighting",{{"enabled",lighting_},{"shadowSize",shadow_},{"sky",sky_},{"shadowDraws",gpu_->shadowDraws()},{"cascadeCount",shadow_?3:0},{"gpuTimerIncludesShadows",gpu_->timerSupported()}}}};
+        result["materialXScene"]={{"draws",gpu_->materialXSceneDraws()},{"failures",gpu_->materialXSceneFailures()},{"compiles",gpu_->materialXSceneCompiles()},{"pipelines",gpu_->materialXScenePipelines()}};
         if(gpu_->timerSupported())result["gpuMs"]=gpu_->gpuTime();return result;
     }
 };

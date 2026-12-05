@@ -3,7 +3,7 @@
 #include "lighting.glsl"
 layout(set=0,binding=2) uniform sampler2DArray shadowDepth;
 layout(push_constant) uniform Camera { mat4 viewProjection; uint useTexture; } camera;
-layout(set=0,binding=0) uniform sampler2DArray albedo;
+layout(set=1,binding=0) uniform sampler2D materialTextures[8];
 layout(location=0) in vec3 worldNormal;
 layout(location=1) in vec4 tint;
 layout(location=2) in vec3 worldPosition;
@@ -52,8 +52,8 @@ void main() {
     if(camera.useTexture!=0u && matInfo.x>0.5){
         if(matInfo.y>0.5){vec3 w=pow(abs(n),vec3(8));w/=max(dot(w,vec3(1)),0.00001);
             vec3 p=worldPosition/200.0;
-            tex=texture(albedo,vec3(p.yz,matInfo.x)).rgb*w.x+texture(albedo,vec3(p.xz,matInfo.x)).rgb*w.y+texture(albedo,vec3(p.xy,matInfo.x)).rgb*w.z;
-        } else tex=texture(albedo,vec3(texCoord,matInfo.x)).rgb;
+            tex=texture(materialTextures[0],p.yz).rgb*w.x+texture(materialTextures[0],p.xz).rgb*w.y+texture(materialTextures[0],p.xy).rgb*w.z;
+        } else tex=texture(materialTextures[0],texCoord).rgb;
     }
     vec3 base=tint.rgb*tex;
     vec3 linearColor=matInfo.z>0.5?base:base*(ambient+diffuse)+daylight*highlight*.45*visibility;

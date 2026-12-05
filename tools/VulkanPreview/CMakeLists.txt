@@ -1,9 +1,9 @@
 option(STRATUM_VULKAN_PREVIEW "Build native experimental Vulkan preview (requires Vulkan SDK)" OFF)
 if(STRATUM_BUILD_EDITOR AND STRATUM_VULKAN_PREVIEW)
-    find_package(Vulkan 1.1 REQUIRED COMPONENTS glslc shaderc_combined)
+    find_package(Vulkan 1.1 REQUIRED COMPONENTS glslc)
     add_executable(StratumVulkanPreview main.cpp "${PROJECT_SOURCE_DIR}/modules/RenderDemo/src/demo.cpp")
     stratum_target(StratumVulkanPreview)
-    target_link_libraries(StratumVulkanPreview PRIVATE Vulkan::Vulkan Vulkan::shaderc_combined Stratum::Math StratumWorldModel StratumDemoContract user32 gdi32)
+    target_link_libraries(StratumVulkanPreview PRIVATE Vulkan::Vulkan Stratum::Math StratumWorldModel StratumDemoContract user32 gdi32)
     target_include_directories(StratumVulkanPreview PRIVATE "${PROJECT_SOURCE_DIR}/modules/RenderDemo/src" "${PROJECT_SOURCE_DIR}/UI/Electron/native")
     target_compile_definitions(StratumVulkanPreview PRIVATE VK_USE_PLATFORM_WIN32_KHR)
     # ZIP patches can preserve older source timestamps. Always compile these ten
@@ -12,8 +12,6 @@ if(STRATUM_BUILD_EDITOR AND STRATUM_VULKAN_PREVIEW)
     set(shader_dir "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/vulkan-preview")
     add_custom_target(StratumVulkanPreviewShaders
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${shader_dir}"
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/shaders/preview.frag" "${shader_dir}/graph-scene.frag"
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/shaders/lighting.glsl" "${shader_dir}/graph-lighting.glsl"
         COMMAND Vulkan::glslc --target-env=vulkan1.1 -O -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/preview.vert" -o "${shader_dir}/parity-v3c2.vert.spv"
         COMMAND Vulkan::glslc --target-env=vulkan1.1 -O -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/preview.frag" -o "${shader_dir}/parity-v3c2.frag.spv"
         COMMAND Vulkan::glslc --target-env=vulkan1.1 -O -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/post.vert" -o "${shader_dir}/parity-v3c2-post.vert.spv"
@@ -74,4 +72,12 @@ if(BUILD_TESTING AND STRATUM_BUILD_EDITOR)
     target_link_libraries(StratumVulkanSharedWorldTests PRIVATE StratumWorldModel StratumDemoContract)
     target_include_directories(StratumVulkanSharedWorldTests PRIVATE "${PROJECT_SOURCE_DIR}/modules/RenderDemo/src")
     add_test(NAME vulkan.shared_world COMMAND StratumVulkanSharedWorldTests "${PROJECT_SOURCE_DIR}/tests/fixtures/SourceLightingGallery")
+endif()
+
+if(BUILD_TESTING AND STRATUM_BUILD_EDITOR)
+    add_executable(StratumMaterialXCaptureTests materialx_capture_tests.cpp "${PROJECT_SOURCE_DIR}/modules/RenderDemo/src/demo.cpp")
+    stratum_target(StratumMaterialXCaptureTests)
+    target_link_libraries(StratumMaterialXCaptureTests PRIVATE StratumWorldModel StratumDemoContract StratumMaterialXAsset)
+    target_include_directories(StratumMaterialXCaptureTests PRIVATE "${PROJECT_SOURCE_DIR}/modules/RenderDemo/src")
+    add_test(NAME vulkan.materialx_capture COMMAND StratumMaterialXCaptureTests "$<TARGET_FILE_DIR:StratumMaterialXCaptureTests>/materialx")
 endif()

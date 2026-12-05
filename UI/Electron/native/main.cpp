@@ -1,7 +1,6 @@
 #include <stratum/core/module_manager.hpp>
 #include <stratum/render_demo_inspect.h>
 #include <stratum/graphics.h>
-#include <stratum/graph_program.h>
 #include <stratum/render_demo_camera.h>
 #include <stratum/render_demo_viewport.h>
 #include <stratum/world.h>
@@ -105,9 +104,29 @@ Json thumbnail(ModuleManager& m,const Json& args,uint64_t tag,bool materialPrevi
     StratumRenderHandle target{};
     uint32_t size=materialPreview?STRATUM_DEMO_MATERIAL_PREVIEW_SIZE:96u;
     const char* backend="OpenGL";const char* execution="descriptor";std::vector<uint8_t> rgba;
-    if(materialPreview){
-        const bool hasGraph=args.contains("graph");
-        const auto material=hasGraph?service_request<StratumAssetsFunctions>(m,STRATUM_ASSETS_ID,{{"command","compileMaterialGraph"},{"args",{{"graph",args.at("graph")}}}}):args.at("material");
+    uint32_t mxCompiled{};
+    if(materialPreview&&args.contains("materialx")){
+        if(!args.is_object()||args.size()>(args.contains("camera")?3u:2u))throw std::invalid_argument("Expected MaterialX asset ID, preview primitive and optional camera");
+        const auto id=args.at("materialx").get<std::string>();if(id.empty()||id.size()>63)throw std::invalid_argument("Invalid MaterialX ID");
+        std::optional<StratumDemoMaterialView> camera;
+        if(args.contains("camera")){
+            const auto& c=args.at("camera");if(!c.is_object()||c.size()!=7)throw std::invalid_argument("Invalid MaterialX camera");
+            auto n=[&](const char* key){const auto& v=c.at(key);if(!v.is_number())throw std::invalid_argument("Invalid camera value");return v.get<float>();};
+            camera=StratumDemoMaterialView{sizeof(StratumDemoMaterialView),n("yaw"),n("pitch"),n("distance"),n("panX"),n("panY"),n("lightYaw"),n("background")};
+        }
+        const auto report=service_request<StratumAssetsFunctions>(m,STRATUM_ASSETS_ID,{{"command","materialxGenerate"},{"args",{{"id",id}}}});
+#ifdef STRATUM_VULKAN_EDITOR
+        if(vkPreview){size=editor::VulkanMaterialPreview::side;backend="Vulkan";rgba=vkPreview->renderMaterialX(m,primitive,report,camera?&*camera:nullptr,mxCompiled);}
+        else
+#endif
+        {
+            const auto text=report.dump();const auto preview=get<StratumDemoMxPreviewFunctions>(m,STRATUM_DEMO_MX_PREVIEW_ID);
+            require(preview.api->render(preview.ctx,primitive,text.data(),static_cast<uint32_t>(text.size()),camera?&*camera:nullptr,tag,&target,&mxCompiled),"Render native MaterialX preview");
+        }
+        execution="materialx";
+    }else if(materialPreview){
+        if(args.contains("graph"))throw std::invalid_argument("Legacy graph authoring retired");
+        const auto material=args.at("material");
         const auto preset=material.at("preset").get<std::string>();
         const std::array<std::string_view,6> presets{"none","concrete","brick","steel","asphalt","tile"};
         const auto found=std::ranges::find(presets,std::string_view(preset));
@@ -122,14 +141,10 @@ Json thumbnail(ModuleManager& m,const Json& args,uint64_t tag,bool materialPrevi
             camera=StratumDemoMaterialView{sizeof(StratumDemoMaterialView),number("yaw"),number("pitch"),number("distance"),number("panX"),number("panY"),number("lightYaw"),number("background")};
         }
 #ifdef STRATUM_VULKAN_EDITOR
-        if(vkPreview){size=editor::VulkanMaterialPreview::side;backend="Vulkan";const auto graph=hasGraph?args.at("graph").dump():std::string{};rgba=vkPreview->render(m,primitive,static_cast<uint32_t>(found-presets.begin()),tint,texture.c_str(),camera?&*camera:nullptr,graph);if(hasGraph)execution="graph";}
+        if(vkPreview){size=editor::VulkanMaterialPreview::side;backend="Vulkan";rgba=vkPreview->render(m,primitive,static_cast<uint32_t>(found-presets.begin()),tint,texture.c_str(),camera?&*camera:nullptr);}
         else
 #endif
-        if(hasGraph){
-            const auto graph=args.at("graph").dump();
-            const auto preview=get<StratumDemoGraphViewFunctions>(m,STRATUM_DEMO_GRAPH_VIEW_ID);
-            require(preview.api->render(preview.ctx,primitive,static_cast<uint32_t>(found-presets.begin()),tint.data(),texture.c_str(),camera?&*camera:nullptr,graph.data(),static_cast<uint32_t>(graph.size()),tag,&target),"Render native OpenGL graph preview");execution="graph";
-        }else if(camera){
+        if(camera){
             const auto preview=get<StratumDemoMaterialViewFunctions>(m,STRATUM_DEMO_MATERIAL_VIEW_ID);
             require(preview.api->render(preview.ctx,primitive,static_cast<uint32_t>(found-presets.begin()),tint.data(),texture.c_str(),&*camera,tag,&target),"Render material view");
         }else{
@@ -153,7 +168,7 @@ Json thumbnail(ModuleManager& m,const Json& args,uint64_t tag,bool materialPrevi
         bmp[header+i*3]=rgba[i*4+2];bmp[header+i*3+1]=rgba[i*4+1];bmp[header+i*3+2]=rgba[i*4];
     }
     Json result={{"url","data:image/bmp;base64,"+base64(bmp)}};
-    if(materialPreview){result["backend"]=backend;result["width"]=size;result["height"]=size;result["execution"]=execution;}return result;
+    if(materialPreview){result["backend"]=backend;result["width"]=size;result["height"]=size;result["execution"]=execution;if(std::string_view(execution)=="materialx")result["compiled"]=mxCompiled;}return result;
 }
 Json objects(ModuleManager& m) {
     const auto a=get<StratumDemoInspectFunctions>(m,STRATUM_DEMO_INSPECT_ID);
@@ -363,6 +378,7 @@ int wmain(int argc,wchar_t** argv) {
             if(!pos){clearMaterialPreview();return 0;}
             const auto id=world("pick",viewport.placement(*pos,presentation)).get<uint64_t>();
             if(!id){clearMaterialPreview();return 0;}
+            if(material.value("materialx",false)){clearMaterialPreview();return world("materialDropTarget",{{"id",id}}).get<bool>()?id:0;}
             const auto accepted=updateMaterialPreview({{"id",id},{"preset",material.at("preset")},{"tint",material.at("tint")},{"texture",material.value("texture",std::string{})}});
             return accepted?id:0;
         },clearMaterialPreview);
@@ -469,7 +485,7 @@ int wmain(int argc,wchar_t** argv) {
                 else if(method=="assets"){
                     result=service_request<StratumAssetsFunctions>(m,STRATUM_ASSETS_ID,p);
                     const auto command=p.value("command",std::string{});
-                    if(command!="resolve"&&command!="textureThumbnail"&&command!="compileMaterialGraph"&&command!="compileShaderGraph"){
+                    if(command!="resolve"&&command!="textureThumbnail"&&command!="inspectTexture"&&command!="materialxCatalog"&&command!="materialxRead"&&command!="materialxGenerate"){
                         dirty=true;
 #ifdef STRATUM_VULKAN_EDITOR
                         swapchain.invalidate();
@@ -482,15 +498,6 @@ int wmain(int argc,wchar_t** argv) {
                     ,&materialPreview
 #endif
                 );
-                else if(method=="graphShaderStats"){
-#ifdef STRATUM_VULKAN_EDITOR
-                    result={{"backend","Vulkan"},{"execution","graph"},{"scene",swapchain.graphStats()},{"preview",materialPreview.graphStats()}};
-#else
-                    const auto svc=get<StratumGraphProgramFunctions>(m,STRATUM_GRAPH_PROGRAM_ID);
-                    StratumGraphProgramStats g{};g.size=sizeof(g);require(svc.api->stats(svc.ctx,&g),"Graph program stats");
-                    result={{"backend","OpenGL"},{"execution","graph"},{"live",g.live},{"compiled",g.compiled},{"hits",g.hits},{"evictions",g.evictions},{"draws",g.draws},{"failures",g.failures}};
-#endif
-                }
                 else if(method=="materialPreviewRelease"){
 #ifdef STRATUM_VULKAN_EDITOR
                     materialPreview.reset();
@@ -557,7 +564,10 @@ int wmain(int argc,wchar_t** argv) {
                 else if(method=="hwndArmDrag"&&hwnd){
                     const auto token=p.at("token").get<std::string>();
                     Json material=nullptr;
-                    if(p.contains("material")) {
+                    if(p.value("materialx",false)){
+                        if(p.contains("material"))throw std::invalid_argument("Conflicting material drop modes");
+                        material={{"materialx",true}};
+                    } else if(p.contains("material")) {
                         const auto& descriptor=p.at("material");
                         auto tint=descriptor.at("tint").get<std::array<float,3>>();
                         const auto preset=descriptor.at("preset").get<std::string>();
