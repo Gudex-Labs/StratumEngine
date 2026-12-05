@@ -4,18 +4,25 @@ In **Content Browser**, right-click the asset area and choose **Material** to cr
 
 ## Build a graph
 
-- Use **Add Node** or right-click the canvas. Search by name or type to find constants, images, channel operations, normal maps, and other expressions supported by the current preview. The editor gets pin types and default values from the MaterialX library.
+- Use **Add Node** and choose **Image Texture**. Select a project image on the node. Choose **Color (RGB)** for a diffuse map, **Color + Alpha (RGBA)** to separate channels, **Grayscale data** for a scalar map, or **Normal or vector data** for a normal map.
 - Drag a wire from an output to a compatible input. You can also click the output first, then the input. Select a node to see values, texture thumbnails, and the **Disconnect** control in **Node Details**. A **Reroute** node moves a wire around other nodes.
 - Scroll to zoom around the cursor, middle-drag to pan, or drag on empty canvas to select a group. Hold Shift to extend the selection. The toolbar has **Find**, **Fit**, alignment, horizontal distribution, and **Remove Unused**. Click the minimap to jump to an area.
 - Use Ctrl+C and Ctrl+V to copy and paste within the open graph, Ctrl+D to duplicate, and Ctrl+Z or Ctrl+Y to undo or redo. **Comment Box** groups nodes visually. Drag its header handle to position it independently, and edit its title in place.
-- Use **Save & Preview** to validate and save the document, then render it using the active graphics API. Objects and brush faces linked to the same asset receive the saved material.
+- **Refresh Preview** renders your draft. The **Shading** selector switches between lit studio preview and **Base Color**, which shows the color without material reflections. **Save & Preview** publishes the material to linked meshes and Brush faces.
+- MaterialX Editor and Texture Editor are top-level Windows windows. Use their custom title bars to move, minimize, maximize, or close them, or switch between them from the taskbar.
+
+## Apply a diffuse map to a mesh
+
+1. Import the diffuse or albedo image as a color texture. In **Content Browser**, right-click it and choose **Create Material from Base Color**. The new material has the color texture connected and a starting roughness of 0.55.
+2. To repair an existing graph, select its **Image Texture** and choose **Use as Base Color** in Node Details. If the image was connected to **Base Weight**, this moves the connection to **Base Color**. Base Weight controls the strength of the layer.
+3. Select the destination meshes, then right-click the material and choose **Assign to Selected Meshes**. One Undo restores their previous materials. Brush faces are assigned through the **Surface** panel.
 
 ## Connect a packed texture
 
 1. Import color maps with **Import Textures**. For an ORM map or normal map, choose **Import Linear Textures**.
-2. In **Graph**, add an **Image** with the `color4` output type, and choose the packed ORM texture.
-3. Connect the image to **Separate4**. Connect `outg` to Standard Surface **Specular Roughness** and `outb` to **Metalness**. The red and alpha values are available on `outr` and `outa` for inputs of the same type. Standard Surface has no dedicated ambient occlusion input.
-4. Add a separate `color3` **Image** for Base Color. For normal mapping, use a linear `vector3` Image into **Normalmap**, then connect its output to **Normal**. Adjust **Scale** on Normalmap for strength.
+2. Add **Image Texture**, choose the packed ORM texture, and set its output to **Color + Alpha (RGBA)**.
+3. Connect it to **Separate RGBA**. Connect **Green** to **Roughness** and **Blue** to **Metalness**. Red and Alpha are available for other scalar inputs. Standard Surface has no dedicated ambient occlusion input.
+4. Add an **Image Texture** in **Color (RGB)** mode for Base Color. For a normal map, choose a linear texture and **Normal or vector data**, link it through **Normal Map**, and connect that output to **Normal**. Adjust **Scale** on the Normal Map node.
 5. Save and check the material on a sphere, cube, or plane. Assign it to a mesh from Content Browser or choose it in the Brush **Surface** panel.
 
 ## Inspect and adjust textures

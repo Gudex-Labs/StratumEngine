@@ -119,10 +119,17 @@ struct Library::Impl {
 };
 Library::Library(const std::filesystem::path& root):impl_(std::make_unique<Impl>(root)){}
 Library::~Library()=default;
-std::string Library::create() const {
+std::string Library::create(std::string_view baseColorTexture) const {
     auto doc=mx::createDocument();doc->setDataLibrary(impl_->library);
     auto surface=doc->addNode("standard_surface","surface","surfaceshader");
-    surface->setInputValue("base_color",mx::Color3(0.75f,0.78f,0.82f),"color3");
+    if(baseColorTexture.empty()){
+        surface->setInputValue("base_color",mx::Color3(0.75f,0.78f,0.82f),"color3");
+    }else{
+        auto image=doc->addNode("image","base_color_map","color3");
+        image->setInputValue("file",std::string(baseColorTexture),"filename");
+        surface->setConnectedNode("base_color",image);
+        surface->setInputValue("specular_roughness",0.55f,"float");
+    }
     auto material=doc->addNode("surfacematerial","material","material");material->setConnectedNode("surfaceshader",surface);
     mx::XmlWriteOptions options;options.writeXIncludeEnable=false;
     auto xml=mx::writeToXmlString(doc,&options);(void)inspect(xml);return xml;

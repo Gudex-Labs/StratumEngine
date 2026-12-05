@@ -10,6 +10,7 @@ const {app, BrowserWindow, ipcMain} = require('electron');
 const {Assets} = require('../desktop/assets.cjs');
 const {Bridge} = require('../desktop/bridge.cjs');
 const {MxEditorWindow} = require('../desktop/mx-editor.cjs');
+const {TextureEditorWindow} = require('../desktop/texture-editor.cjs');
 const {descriptor} = require('../desktop/hwnd-presentation.cjs');
 const {createProject} = require('../desktop/projects.cjs');
 
@@ -20,6 +21,21 @@ const binary = path.join(repo, 'out/windows-msvc/bin/Release',
   vulkan ? 'StratumEditorBridgeVulkan.exe' : 'StratumEditorBridge.exe');
 const build = process.env.STRATUM_MX_TEST_UI || path.join(repo, 'UI/Electron/dist');
 const url = pathToFileURL(path.join(build, 'mx-editor.html')).href;
+const textureUrl = pathToFileURL(path.join(build, 'texture-editor.html')).href;
+
+function brickBitmap() {
+  const side = 64;
+  const bmp = Buffer.alloc(54 + side * side * 3);
+  bmp.write('BM');bmp.writeUInt32LE(bmp.length, 2);bmp.writeUInt32LE(54, 10);
+  bmp.writeUInt32LE(40, 14);bmp.writeInt32LE(side, 18);bmp.writeInt32LE(side, 22);
+  bmp.writeUInt16LE(1, 26);bmp.writeUInt16LE(24, 28);
+  for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) {
+    const at = 54 + (y * side + x) * 3;
+    const mortar = y % 16 === 0 || (x + (Math.floor(y / 16) % 2) * 16) % 32 === 0;
+    bmp.set(mortar ? [110, 120, 126] : [36, 62, 187], at);
+  }
+  return bmp;
+}
 
 async function until(check, message) {
   for (let i = 0; i < 160; i++) {
@@ -38,12 +54,17 @@ async function run() {
   const bridge = new Bridge(binary, [], {cwd: path.dirname(binary), env: {...process.env,
     STRATUM_HWND_PARENT: descriptor(parent, process.pid), ...(vulkan ? {STRATUM_VULKAN_VALIDATION: '1'} : {})}});
   bridge.on('log', value => process.stdout.write(value));
-  const assets = new Assets(project, bridge, null, null, parent, null);
+  const world = (command, args={}) => bridge.request('world', {command, args});
+  const assets = new Assets(project, bridge, {action:world}, null, parent, null);
   class HiddenEditorWindow extends BrowserWindow {show() {}}
   const editor = new MxEditorWindow({BrowserWindow: HiddenEditorWindow, dialog: {
     showMessageBox: async () => ({response: 1}),
   }, url, parent, owner: () => assets});
+  const textureEditor = new TextureEditorWindow({BrowserWindow: HiddenEditorWindow, dialog: {
+    showMessageBox: async () => ({response: 1}),
+  }, url:textureUrl, owner: () => assets});
   ipcMain.handle('stratum:mx-editor', (event, action, args) => editor.action(event, action, args));
+  ipcMain.handle('stratum:texture-editor', (event, action, args) => textureEditor.action(event, action, args));
   try {
     const ready = await bridge.ready;
     assert.equal(ready.graphicsApi, backend);
@@ -57,6 +78,7 @@ async function run() {
     let pending = editor.open({id: material.id});
     pending.catch(() => {});
     await until(() => editor.active, 'MaterialX editor did not open');
+    assert.equal(editor.window.getParentWindow(), null);
     const evaluate = (fn, ...args) => editor.window.webContents.executeJavaScript(`(${fn})(...${JSON.stringify(args)})`);
     const status = () => evaluate(() => document.querySelector('footer').innerText);
     const click = (name) => evaluate(label => {
@@ -94,7 +116,8 @@ async function run() {
     const baseline = await until(pixels, 'Native preview did not render');
     await until(() => evaluate(() => !!document.querySelector('.mxg-node[data-category="standard_surface"]')), 'NodeDef catalog did not load');
 
-    await add('ND_image_color4', texture.id);
+    await add('Image Texture', texture.id);
+    await choose('image output mode','color4');
     await until(() => evaluate(() => !!document.querySelector('.mxg-texture')), 'Image node thumbnail did not load');
     const shortcut = (key, ctrlKey = false) => evaluate((value, control) => {
       document.querySelector('.mxg-canvas').dispatchEvent(new KeyboardEvent('keydown',
@@ -164,10 +187,74 @@ async function run() {
     assert.notEqual(await pixels(), rendered, 'Surface texture links did not alter the preview');
     editor.window.close();
     await pending;
-    console.log(`PASS ${backend} MaterialX authoring: packed channels, undo/redo, comment, texture thumbnail, reopen and manual Surface controls`);
+    const file = path.join(directory, 'Brick Diffuse.bmp');
+    fs.writeFileSync(file, brickBitmap());
+    const brick = (await assets.native('importTexture',{folder:'',source:file}))
+      .find(item => item.path === 'Brick Diffuse.stratumtexture');
+    assert.equal(brick.texture.format, 1, 'Albedo imports as sRGB');
+    const linked = await assets.action('createMaterialX',{folder:'',baseColorTexture:brick.id});
+    const authored = await assets.native('materialxRead',{id:linked.id});
+    assert.match(authored.xml, /name="base_color" type="color3" nodename="base_color_map"/);
+    const wrong = authored.xml
+      .replace('name="base_color" type="color3" nodename="base_color_map"', 'name="base" type="float" nodename="base_color_map"')
+      .replace('name="base_color_map" type="color3"', 'name="base_color_map" type="float"');
+    assert.notEqual(wrong, authored.xml);
+    const raw = await assets.action('materialxSave',{id:linked.id,xml:wrong,expectedXml:authored.originalXml});
+    pending=editor.open({id:linked.id});pending.catch(()=>{});
+    await until(() => editor.active, 'Brick material did not open');
+    const texPending=textureEditor.open({id:brick.id});texPending.catch(()=>{});
+    await until(() => textureEditor.active, 'Texture editor did not open alongside MaterialX');
+    assert.equal(textureEditor.window.getParentWindow(), null);
+    assert.notEqual(textureEditor.window.id, editor.window.id);
+    await until(() => textureEditor.window.webContents.executeJavaScript('!!document.querySelector(".asset-titlebar")'), 'Texture window is missing the custom title bar');
+    textureEditor.window.close();await texPending;
+    await until(pixels, 'Brick material did not render');
+    await until(() => evaluate(() => !!document.querySelector('[aria-label="base_color_map input texcoord"]')), 'Brick graph did not load');
+    await choose('Preview shading','color');
+    await until(async () => /document saved/.test(await status()), 'Base Color view did not render');
+    const sample = (data) => {
+      const bmp=Buffer.from(data.split(',')[1],'base64');
+      return require('./material-preview-qa.cjs').measurePreviewPixels(bmp,bmp.readInt32LE(18),.03).center;
+    };
+    const grey=sample(await pixels());
+    assert.ok(Math.max(...grey)-Math.min(...grey)<=4, `Wrong link should leave the base color neutral: ${grey}`);
+    await press('base_color_map input texcoord');
+    await until(() => evaluate(() => document.body.innerText.includes('connected to Base Weight')), 'The image warning did not explain the wrong input');
+    await click('Use as Base Color');
+    await click('Refresh Preview');
+    await until(async () => /Previewing unsaved changes/.test(await status()), 'Draft preview did not update');
+    const red=sample(await pixels());
+    assert.ok(red[0]>red[1]+55&&red[0]>red[2]+55, `Base Color should retain red brick pixels: ${red}`);
+    const onDisk=await assets.native('materialxRead',{id:linked.id});
+    assert.equal(onDisk.originalXml,raw.xml,'Preview must not publish an unsaved material');
+    await click('Save & Preview');
+    await until(async () => /document saved/.test(await status()), 'Repaired Brick material did not save');
+    const repaired=await assets.native('materialxRead',{id:linked.id});
+    assert.match(repaired.xml, /name="base_color" type="color3" nodename="base_color_map"/);
+    assert.doesNotMatch(repaired.xml, /name="base" type="float" nodename="base_color_map"/);
+    const camera={yaw:-130,pitch:32,distance:350,panX:0,panY:0,lightYaw:-140,background:.03};
+    const studio=sample((await bridge.request('materialThumbnail',{materialx:linked.id,primitive:'sphere',camera})).url);
+    assert.ok(studio[0]>studio[1]+25&&studio[0]>studio[2]+25, `Studio view should retain brick color: ${studio}`);
+    if(process.env.STRATUM_MX_TEST_CAPTURE){
+      await click('Fit');
+      await editor.window.webContents.capturePage();
+      await delay(300);
+      fs.writeFileSync(process.env.STRATUM_MX_TEST_CAPTURE,(await editor.window.webContents.capturePage()).toPNG());
+    }
+    await world('new',{id:require('node:crypto').randomUUID(),project:project.id,name:'Assignment QA'});
+    const first=(await world('create',{name:'Cube',primitive:'cube'})).affected;
+    const second=(await world('create',{name:'Sphere',primitive:'sphere'})).affected;
+    const assigned=await assets.action('assign',{id:linked.id,entities:[first,second]});
+    assert.ok(assigned.entities.every(entity=>entity.components.mesh.materialAsset===linked.id));
+    const undone=await world('undo');
+    assert.ok(undone.entities.every(entity=>!entity.components.mesh.materialAsset),'One undo restores both meshes');
+    editor.window.close();await pending;
+    console.log(`PASS ${backend} MaterialX authoring, independent windows, atomic assignment and diffuse repair: ${grey} → ${red} (studio ${studio})`);
   } finally {
     if (editor.active) editor.window.destroy();
+    if (textureEditor.active) textureEditor.window.destroy();
     ipcMain.removeHandler('stratum:mx-editor');
+    ipcMain.removeHandler('stratum:texture-editor');
     await bridge.close();
     parent.destroy();
     assert.equal(path.dirname(directory), temp);

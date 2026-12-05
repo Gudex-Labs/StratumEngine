@@ -565,7 +565,13 @@ void Registry::check_materialx_textures(const Json& inspected) const {
 Json Registry::materialx_request(std::string_view command,const Json& args){
     if(command=="materialxCatalog")return materialx().catalog(args.value("offset",0u),args.value("count",16u));
     if(command=="createMaterialX"){
-        need(args.size()==1&&args.contains("folder"),"Expected MaterialX destination folder");
+        need(args.contains("folder")&&args.size()==1u+args.contains("baseColorTexture"),
+            "Expected MaterialX destination folder and optional base color texture");
+        const auto textureId=args.value("baseColorTexture",std::string{});
+        if(args.contains("baseColorTexture")){
+            need(textureId.starts_with(project_+":"),"Base color texture belongs to another project");
+            need(resolve({{"id",textureId}}).at("kind")=="texture","Base color must reference a texture asset");
+        }
         auto folder=content_/relative(args.at("folder").get<std::string>());
         Guard guard;guard.chain(folder);
         need(records_.size()<capacity,"Project asset registry capacity reached");
@@ -578,7 +584,7 @@ Json Registry::materialx_request(std::string_view command,const Json& args){
             target.clear();
         }
         need(!target.empty(),"No free MaterialX asset name");
-        auto xml=materialx().create();write_asset_text(target,xml,false);
+        auto xml=materialx().create(textureId);write_asset_text(target,xml,false);
         auto items=scan(false,true);
         const auto record=records_.find(relativeName);need(record!=records_.end(),"Created MaterialX asset was not registered");
         return {{"id",record->second.id},{"items",std::move(items)}};

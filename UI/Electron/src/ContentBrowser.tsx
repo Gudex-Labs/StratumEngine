@@ -5,7 +5,7 @@ import {materialSwatch,type Material} from './legacy-material';
 export type Asset={id:string;root:'project'|'engine'|'maps';path:string;name:string;kind:string;stamp?:string;bytes?:number;primitive?:string;material?:Material;texture?:{width:number;height:number;format:number};missing?:boolean;error?:string;legacyGraphRetired?:boolean};
 type Location={root:Asset['root'];folder:string};
 type Icon=React.ComponentType<{name:string;size?:number}>;
-type Props={items:Asset[];setItems:(items:Asset[])=>void;selected?:number;call:(action:string,args?:unknown)=>Promise<unknown>;
+type Props={items:Asset[];setItems:(items:Asset[])=>void;selected?:number;materialTargets:number[];call:(action:string,args?:unknown)=>Promise<unknown>;
  setLevel:(level:Level,select?:boolean)=>void;inspect:(shader:string)=>void;onError:(error:unknown)=>void;armNativeDrop?:(token:string,id:string)=>void;
  list:boolean;setList:(value:boolean)=>void;size:number;setSize:(value:number)=>void;Icon:Icon};
 const labels={project:'Project Content',engine:'Engine Content',maps:'Levels'};
@@ -34,13 +34,13 @@ export function ContentBrowser(props:Props){
   const stem=name.trim().replace(/\.mtlx$/i,'');
   if(stem&&stem!==draft.name)void action('rename',{path:draft.path,name:stem+'.mtlx'});
  }
- async function createMaterial(){
+ async function createMaterial(baseColorTexture?:string){
   setMenu(undefined);
   if(materialCreating.current||location.root!=='project')return;
   materialCreating.current=true;
   const folder=location.folder;
   try{
-   const result=await props.call('createMaterialX',{folder}) as {id:string;items:Asset[]};
+   const result=await props.call('createMaterialX',{folder,...(baseColorTexture?{baseColorTexture}:{})}) as {id:string;items:Asset[]};
    if(!result||!Array.isArray(result.items))throw new Error('Material creation did not return an asset listing');
    const created=result.items.find(item=>item.id===result.id&&item.kind==='materialx'&&!item.missing);
    if(!created)throw new Error('Created MaterialX asset was not registered');
@@ -219,9 +219,12 @@ export function ContentBrowser(props:Props){
   {menu&&<div className="context-menu" style={{left:menu.x,top:menu.y,maxHeight:Math.max(80,innerHeight-menu.y-8),overflowY:"auto"}} onClick={e=>e.stopPropagation()}>
    {shownMenu&&!shownMenu.missing&&<>{shownMenu.kind!=='material'&&<button onClick={()=>{open(shownMenu);setMenu(undefined)}}>Open</button>}
     {shownMenu.root!=='engine'&&<button onClick={()=>void action('reveal',{id:shownMenu.id})}>Show in Explorer</button>}
-    {['primitive','brush','material','materialx'].includes(shownMenu.kind)&&!shownMenu.error&&props.selected&&<button onClick={()=>void action('assign',{id:shownMenu.id,entity:props.selected})}>Assign to Selected Entity</button>}</>}
+    {['primitive','brush','material'].includes(shownMenu.kind)&&!shownMenu.error&&props.selected&&<button onClick={()=>void action('assign',{id:shownMenu.id,entity:props.selected})}>Assign to Selected Entity</button>}
+    {shownMenu.kind==='materialx'&&!shownMenu.error&&props.materialTargets.length>0&&<button onClick={()=>void action('assign',{id:shownMenu.id,entities:props.materialTargets})}>
+      {props.materialTargets.length===1?'Assign to Selected Mesh':`Assign to ${props.materialTargets.length} Selected Meshes`}</button>}</>}
    {writable&&shownMenu&&<>{ids.length===1&&<button onClick={()=>{if(shownMenu.kind==='materialx'){setMenu(undefined);beginMaterialRename(shownMenu)}else dialog('Rename Asset',shownMenu.name,name=>void action('rename',{name,path:shownMenu.path}))}}>Rename</button>}
     {ids.length===1&&shownMenu.kind==='texture'&&!shownMenu.error&&<button onClick={()=>void action('reimportTexture',{id:shownMenu.id})}>Reimport Texture</button>}
+    {ids.length===1&&shownMenu.kind==='texture'&&!shownMenu.error&&<button onClick={()=>void createMaterial(shownMenu.id)}>Create Material from Base Color</button>}
     {(['copy','move'] as const).map(op=><button key={op} onClick={()=>{setClipboard({paths:active.map(a=>a.path),action:op});setMenu(undefined)}}>{op==='copy'?'Copy':'Cut'}</button>)}
     <button onClick={()=>void action('trash',{paths:active.map(a=>a.path)})}>Move to Trash</button></>}
    {location.root==='project'&&<><button onClick={()=>void createMaterial()}>Material</button><button onClick={createFolder}>New Folder</button>

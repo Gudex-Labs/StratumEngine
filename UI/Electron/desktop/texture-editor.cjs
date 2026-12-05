@@ -1,5 +1,5 @@
 'use strict';
-const path=require('node:path');
+const {createAssetWindow,controlAssetWindow}=require('./asset-window.cjs');
 function validateSettings(s){
  if(!s||Object.keys(s).length!==7||![0,1].includes(s.mipmaps)||![0,1,2].includes(s.filter)||![0,1,2].includes(s.addressU)||![0,1,2].includes(s.addressV)||![1,2,4,8,16,32,64,128,256,512,1024,2048,4096,8192].includes(s.maxSize)||![0,1].includes(s.flipGreen)||![1,2,4,8,16].includes(s.anisotropy))throw Error('Invalid texture settings');
  return {mipmaps:s.mipmaps,filter:s.filter,addressU:s.addressU,addressV:s.addressV,maxSize:s.maxSize,flipGreen:s.flipGreen,anisotropy:s.anisotropy};
@@ -9,7 +9,7 @@ function validateFrame(f){
  return {width:f.width,height:f.height,rgba:f.rgba};
 }
 class TextureEditorWindow {
- constructor({BrowserWindow,dialog,url,parent,owner}){Object.assign(this,{BrowserWindow,dialog,url,parent,owner});}
+ constructor({BrowserWindow,dialog,url,owner}){Object.assign(this,{BrowserWindow,dialog,url,owner});}
  get active(){return !!this.window&&!this.window.isDestroyed();}
  async open(args){
   if(this.active||this.opening){this.window?.focus();throw Error('Close the current Texture Editor first');}
@@ -18,7 +18,7 @@ class TextureEditorWindow {
    const owner=this.owner();if(!owner||typeof args?.id!=='string')throw Error('Texture unavailable');
    const listing=await owner.native('list');const asset=listing.find(a=>a.id===args.id&&a.kind==='texture'&&a.root==='project'&&!a.error&&!a.missing);
    if(!asset||!asset.texture?.settings||this.owner()!==owner)throw Error('Texture unavailable');
-   const win=new this.BrowserWindow({parent:this.parent,width:1120,height:780,minWidth:840,minHeight:570,show:false,backgroundColor:'#171717',title:asset.name+' — Texture Editor',webPreferences:{preload:path.join(__dirname,'texture-editor-preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
+   const win=createAssetWindow(this.BrowserWindow,{title:asset.name+' — Texture Editor',width:1120,minWidth:840,preload:'texture-editor-preload.cjs'});
    this.window=win;const s=this.session={owner,asset,busy:false,previewBusy:false,dirty:false,listing:null};
    win.webContents.setWindowOpenHandler(()=>({action:'deny'}));win.webContents.on('will-navigate',(e,url)=>{if(url!==this.url)e.preventDefault();});
    win.on('close',e=>{if(s.busy){e.preventDefault();return;}if(s.dirty&&!s.discard){e.preventDefault();if(s.confirming)return;s.confirming=true;this.dialog.showMessageBox(win,{type:'warning',message:'Discard unsaved texture settings?',buttons:['Keep Editing','Discard'],defaultId:0,cancelId:0}).then(r=>{if(r.response===1&&this.session===s){s.discard=true;win.close();}}).catch(()=>{}).finally(()=>{s.confirming=false;});}});
@@ -29,6 +29,7 @@ class TextureEditorWindow {
   const w=this.window,s=this.session;
   const trusted=()=>this.active&&this.session===s&&s&&e.sender===w.webContents&&e.senderFrame===w.webContents.mainFrame&&e.senderFrame.url===this.url&&!e.senderFrame.detached&&this.owner()===s.owner;
   if(!trusted())throw Error('Untrusted texture editor IPC');
+  if(action==='window')return controlAssetWindow(w,args);
   if(action==='get')return s.asset;
   if(action==='dirty'){if(typeof args!=='boolean')throw Error('Invalid dirty state');s.dirty=args;return null;}
   if(!['preview','save','reimport'].includes(action))throw Error('Unknown texture editor command');

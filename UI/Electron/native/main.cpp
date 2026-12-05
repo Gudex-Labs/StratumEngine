@@ -106,7 +106,8 @@ Json thumbnail(ModuleManager& m,const Json& args,uint64_t tag,bool materialPrevi
     const char* backend="OpenGL";const char* execution="descriptor";std::vector<uint8_t> rgba;
     uint32_t mxCompiled{};
     if(materialPreview&&args.contains("materialx")){
-        if(!args.is_object()||args.size()>(args.contains("camera")?3u:2u))throw std::invalid_argument("Expected MaterialX asset ID, preview primitive and optional camera");
+        if(!args.is_object()||args.size()!=2u+args.contains("camera")+args.contains("xml"))
+            throw std::invalid_argument("Expected MaterialX asset ID, preview primitive, optional camera and draft");
         const auto id=args.at("materialx").get<std::string>();if(id.empty()||id.size()>63)throw std::invalid_argument("Invalid MaterialX ID");
         std::optional<StratumDemoMaterialView> camera;
         if(args.contains("camera")){
@@ -114,7 +115,13 @@ Json thumbnail(ModuleManager& m,const Json& args,uint64_t tag,bool materialPrevi
             auto n=[&](const char* key){const auto& v=c.at(key);if(!v.is_number())throw std::invalid_argument("Invalid camera value");return v.get<float>();};
             camera=StratumDemoMaterialView{sizeof(StratumDemoMaterialView),n("yaw"),n("pitch"),n("distance"),n("panX"),n("panY"),n("lightYaw"),n("background")};
         }
-        const auto report=service_request<StratumAssetsFunctions>(m,STRATUM_ASSETS_ID,{{"command","materialxGenerate"},{"args",{{"id",id}}}});
+        Json generation={{"id",id}};
+        if(args.contains("xml")){
+            if(!args.at("xml").is_string()||args.at("xml").get_ref<const std::string&>().size()>12000)
+                throw std::invalid_argument("Invalid MaterialX preview draft");
+            generation["xml"]=args.at("xml");
+        }
+        const auto report=service_request<StratumAssetsFunctions>(m,STRATUM_ASSETS_ID,{{"command","materialxGenerate"},{"args",generation}});
 #ifdef STRATUM_VULKAN_EDITOR
         if(vkPreview){size=editor::VulkanMaterialPreview::side;backend="Vulkan";rgba=vkPreview->renderMaterialX(m,primitive,report,camera?&*camera:nullptr,mxCompiled);}
         else

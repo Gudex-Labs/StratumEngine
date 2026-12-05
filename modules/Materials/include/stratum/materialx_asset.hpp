@@ -16,7 +16,7 @@ public:
     ~Library();
     Library(const Library&)=delete;
     Library& operator=(const Library&)=delete;
-    std::string create() const;
+    std::string create(std::string_view baseColorTexture={}) const;
     // Canonical XML and project-local texture IDs, never resolved filesystem paths.
     Json inspect(std::string_view xml) const;
     Json catalog(unsigned offset,unsigned count) const;

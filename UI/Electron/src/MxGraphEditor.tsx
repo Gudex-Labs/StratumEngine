@@ -1,7 +1,7 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import type {CSSProperties, PointerEvent as ReactPointerEvent} from 'react';
-import {canEditPort, canInsert, connect, copyNodes, deleteNodes, editInput, insertNode,
-  linkIssue, moveNodes, pasteNodes, readCommentBoxes, readGraph, removeCommentBox, writeCommentBox} from './mx-graph';
+import {canEditPort, canInsert, changeImageOutput, connect, copyNodes, deleteNodes, editInput, imageOutputs, insertNode,
+  linkIssue, moveNodes, pasteNodes, readCommentBoxes, readGraph, removeCommentBox, useImageAsBaseColor, writeCommentBox} from './mx-graph';
 import type {CommentBox, Definition, Endpoint, GraphNode, Input, Point} from './mx-graph';
 import './mx-graph.css';
 
@@ -13,7 +13,7 @@ type View = Point & {zoom: number};
 type Gesture = {kind: 'pan' | 'move' | 'select'; from: Point; view: View;
   positions: Map<string, Point>; additive: boolean; moved: boolean};
 type Search = {kind: 'add' | 'find'; at: Point; query: string; image?: Definition};
-const width = 190, header = 42, row = 24;
+const width = 208, header = 40, row = 24;
 const initialView = {x: 65, y: 66, zoom: 0.85};
 const featured = new Set(['base', 'base_color', 'metalness', 'specular', 'specular_roughness',
   'normal', 'coat', 'emission', 'emission_color']);
@@ -21,13 +21,20 @@ const subtract = (a: Point, b: Point) => ({x: a.x - b.x, y: a.y - b.y});
 const graphPoint = (point: Point, view: View) => ({x: (point.x - view.x) / view.zoom, y: (point.y - view.y) / view.zoom});
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 const label = (name: string) => name.replace(/_/g, ' ').replace(/\b\w/g, letter => letter.toUpperCase());
-const title = (category: string) => category === 'dot' ? 'Reroute' : category === 'surfacematerial' ? 'Material Output' :
-  category === 'extract' ? 'Extract Channel' : label(category);
+const nodeNames: Record<string, string> = {dot: 'Reroute', surfacematerial: 'Material Output', extract: 'Extract Channel',
+  separate4: 'Separate RGBA', image: 'Image Texture', normalmap: 'Normal Map', texcoord: 'Texture Coordinates'};
+const title = (category: string) => nodeNames[category] ?? label(category);
+const socketLabels: Record<string, string> = {base: 'Base Weight', base_color: 'Base Color', specular_roughness: 'Roughness',
+  surfaceshader: 'Surface', texcoord: 'UV', outr: 'Red', outg: 'Green', outb: 'Blue', outa: 'Alpha'};
+const portLabel = (port: string) => socketLabels[port] ?? label(port);
+const outputLabel = (type: string) => imageOutputs.find(mode => mode.type === type)?.label ?? label(type);
 function nodeInputs(node: GraphNode) {
+  if (node.category === 'image') return node.inputs.filter(port => port.name === 'texcoord' || port.source);
+  if (node.category === 'surfacematerial') return node.inputs.filter(port => port.name === 'surfaceshader' || port.source);
   return node.inputs.filter(port => node.category !== 'standard_surface' || featured.has(port.name) || port.source);
 }
 function nodeHeight(node: GraphNode) {
-  return header + (nodeInputs(node).length + node.outputs.length) * row + 7;
+  return header + (nodeInputs(node).length + node.outputs.length) * row + (node.category === 'image' ? 76 : 8);
 }
 function bounds(nodes: GraphNode[]) {
   if (!nodes.length) return {x: 0, y: 0, width, height: 180};
@@ -47,7 +54,7 @@ function outputPoint(node: GraphNode, port: string): Point {
 function InspectorInput({node, port, textures, disabled, update}: {
   node: GraphNode; port: Input; textures: GraphTexture[]; disabled: boolean; update: (value?: string) => void;
 }) {
-  const name = label(port.name);
+  const name = portLabel(port.name);
   const unavailable = disabled || !canEditPort(node, port) || node.category === 'surfacematerial';
   if (port.source) return <div className="mxg-field" title={port.doc}>
     <span>{name} <small>{port.type}</small></span>
@@ -118,6 +125,12 @@ export function MxGraphEditor(props: Props) {
   const selectedNodes = model.nodes.filter(node => selected.has(node.id));
   const focused = selectedNodes.length === 1 ? selectedNodes[0] : undefined;
   const textureId = focused?.inputs.find(port => port.type === 'filename')?.value;
+  const focusedTexture = textures.find(texture => texture.id === textureId);
+  const surface = model.nodes.find(node => node.required && node.category === 'standard_surface');
+  const diffuseAsWeight = focused?.category === 'image' && focusedTexture?.texture?.format === 1 &&
+    surface?.inputs.some(port => port.name === 'base' && port.source?.node === focused.id);
+  const isBaseColor = focused?.category === 'image' &&
+    surface?.inputs.some(port => port.name === 'base_color' && port.source?.node === focused.id);
   const area = bounds(layout);
   const byId = new Map(layout.map(node => [node.id, node]));
   const compatible = useMemo(() => {
@@ -317,6 +330,7 @@ export function MxGraphEditor(props: Props) {
   const matches = (search?.query.trim().toLowerCase() ?? '').split(/\s+/).filter(Boolean);
   const includes = (text: string) => matches.every(term => text.toLowerCase().includes(term));
   const palette = definitions.filter(definition => canInsert(definition) &&
+    (definition.category !== 'image' || definition.id === 'ND_image_color3') &&
     includes(`${title(definition.category)} ${definition.type} ${definition.id} ${definition.group}`));
   const found = layout.filter(node => includes(`${node.id} ${title(node.category)}`));
   const sourceNode = pending && byId.get(pending.node);
@@ -333,10 +347,12 @@ export function MxGraphEditor(props: Props) {
       <button disabled={disabled} onClick={() => openSearch('find')}>Find</button>
       <button onClick={() => fit()}>Fit</button>
       <label><input type="checkbox" checked={snap} onChange={event => setSnap(event.target.checked)}/> Snap</label>
-      <button disabled={disabled || selectedNodes.length < 2} onClick={() => aligned('left')}>Align Left</button>
-      <button disabled={disabled || selectedNodes.length < 2} onClick={() => aligned('top')}>Align Top</button>
-      <button disabled={disabled || selectedNodes.length < 3} onClick={() => aligned('distribute')}>Distribute</button>
-      <button disabled={disabled} onClick={clean}>Remove Unused</button>
+      <details className="mxg-arrange"><summary>Arrange</summary><div>
+        <button disabled={disabled || selectedNodes.length < 2} onClick={() => aligned('left')}>Align Left</button>
+        <button disabled={disabled || selectedNodes.length < 2} onClick={() => aligned('top')}>Align Top</button>
+        <button disabled={disabled || selectedNodes.length < 3} onClick={() => aligned('distribute')}>Distribute</button>
+        <button disabled={disabled} onClick={clean}>Remove Unused</button>
+      </div></details>
     </div>
     <div className="mxg-body">
       <div ref={canvas} className="mxg-canvas" tabIndex={0} role="region" aria-label="MaterialX node graph"
@@ -416,7 +432,7 @@ export function MxGraphEditor(props: Props) {
                 canvas.current!.setPointerCapture(event.pointerId);
               }} onClick={event => {
                 if (event.detail === 0) setPending({node: node.id, port: port.name});
-              }}><span>{port.name === 'out' ? port.type : label(port.name)}</span><i/></button>)}
+              }}><span>{port.name === 'out' ? (node.category === 'image' ? outputLabel(port.type) : label(port.type)) : portLabel(port.name)}</span><i/></button>)}
             {nodeInputs(node).map(port => <button key={port.name} className="mxg-pin mxg-in" data-type={port.type}
               data-connected={!!port.source} data-accept={compatible.has(node.id + '/' + port.name)}
               data-mx-node={node.id} data-mx-input={port.name} title={`${label(port.name)} · ${port.type}`}
@@ -424,7 +440,25 @@ export function MxGraphEditor(props: Props) {
               onPointerDown={event => event.stopPropagation()} onClick={() => {
                 if (pending) join(pending, {node: node.id, port: port.name});
                 else setSelected(new Set([node.id]));
-              }}><i/><span>{label(port.name)}</span></button>)}
+              }}><i/><span>{portLabel(port.name)}</span></button>)}
+            {node.category === 'image' && <div className="mxg-image-fields" onPointerDown={event => event.stopPropagation()}>
+              <select aria-label={`${node.id} texture`} disabled={disabled} value={node.inputs.find(port => port.name === 'file')?.value ?? ''}
+                onChange={event => {
+                  const port = node.inputs.find(input => input.name === 'file');
+                  if (port) update(() => editInput(xml, node, port, event.target.value));
+                }}>
+                {!textures.some(texture => texture.id === node.inputs.find(port => port.name === 'file')?.value) &&
+                  <option value={node.inputs.find(port => port.name === 'file')?.value ?? ''}>Missing texture</option>}
+                {textures.map(texture => <option key={texture.id} value={texture.id}>{texture.name}</option>)}
+              </select>
+              <select aria-label={`${node.id} output mode`} disabled={disabled} value={node.type} onChange={event => {
+                const definition = definitions.find(item => item.id === `ND_image_${event.target.value}`);
+                if (definition) update(() => changeImageOutput(xml, model.nodes, node, definition));
+              }}>
+                {!imageOutputs.some(mode => mode.type === node.type) && <option value={node.type}>{label(node.type)}</option>}
+                {imageOutputs.map(mode => <option key={mode.type} value={mode.type}>{mode.label}</option>)}
+              </select>
+            </div>}
           </article>)}
         </div>
         {box && <div className="mxg-box" style={{left: Math.min(box.a.x, box.b.x), top: Math.min(box.a.y, box.b.y),
@@ -456,7 +490,9 @@ export function MxGraphEditor(props: Props) {
             <div className="mxg-results">
               {search.kind === 'add' ? palette.map(definition => <button key={definition.id} title={definition.doc}
                 onClick={() => definition.inputs.some(port => port.type === 'filename') ? setSearch({...search, image: definition}) : add(definition, search.at)}>
-                {title(definition.category)} <small>{definition.type} · {definition.id.split('_').slice(2).join(' ')}</small></button>) :
+                {title(definition.category)} <small>{definition.category === 'image' ? 'Choose a project image and output mode' :
+                  definition.category === 'separate4' ? 'Red, green, blue and alpha outputs' :
+                  `${label(definition.type)} · ${label(definition.group)}`}</small></button>) :
                 found.map(node => <button key={node.id} onClick={() => {
                   setSelected(new Set([node.id])); center({x: node.at.x + width / 2, y: node.at.y + nodeHeight(node) / 2});
                   setSearch(undefined); canvas.current?.focus();
@@ -468,9 +504,30 @@ export function MxGraphEditor(props: Props) {
       <aside className="mxg-inspector" aria-label="Node details">
         <div className="te-panel-title">Node Details</div>
         {focused ? <><header><strong>{title(focused.category)}</strong><span>{focused.id}</span></header>
-          {thumb?.id === textureId && thumb && <img className="mxg-texture" src={thumb.url} alt="Texture thumbnail"/>}
-          {focused.inputs.map(port => <InspectorInput key={`${focused.id}/${port.name}`} node={focused} port={port} textures={textures}
-            disabled={disabled} update={value => update(() => editInput(xml, focused, port, value))}/>)}
+          {focused.category === 'image' && <>
+            {focusedTexture && <div className="mxg-texture-asset">
+              {thumb?.id === textureId && thumb && <img className="mxg-texture" src={thumb.url} alt="Texture thumbnail"/>}
+              <div><strong>{focusedTexture.name.replace(/\.stratumtexture$/i,'')}</strong>
+                <small>{focusedTexture.texture?.format===1?'sRGB color':focusedTexture.texture?.format===2?'Linear data':'Linear HDR'}</small></div>
+            </div>}
+            {diffuseAsWeight && <p className="mxg-image-note">This color texture is connected to Base Weight. Connect it to Base Color to see its RGB values.</p>}
+            {!diffuseAsWeight&&focusedTexture?.texture?.format===1&&['float','vector3'].includes(focused.type)&&
+              <p className="mxg-image-note">This output reads a color texture. Use a linear texture for data maps.</p>}
+            {focusedTexture && !isBaseColor && <button className="mxg-image-action" disabled={disabled} onClick={() => {
+              const definition=definitions.find(item => item.id === 'ND_image_color3');
+              if (definition) update(() => useImageAsBaseColor(xml, model.nodes, focused, definition));
+            }}>Use as Base Color</button>}
+          </>}
+          {focused.category === 'image' ? <>
+            {focused.inputs.filter(port=>port.name==='texcoord'&&port.source).map(port=> <InspectorInput key={port.name}
+              node={focused} port={port} textures={textures} disabled={disabled} update={value=>update(()=>editInput(xml,focused,port,value))}/>)}
+            <details className="mxg-advanced"><summary>Image inputs</summary>
+              {focused.inputs.filter(port=>port.name!=='file'&&!(port.name==='texcoord'&&port.source)).map(port=>
+                <InspectorInput key={port.name} node={focused} port={port} textures={textures} disabled={disabled}
+                  update={value=>update(()=>editInput(xml,focused,port,value))}/>)}
+            </details>
+          </> : focused.inputs.map(port => <InspectorInput key={`${focused.id}/${port.name}`} node={focused} port={port} textures={textures}
+              disabled={disabled} update={value => update(() => editInput(xml, focused, port, value))}/>)}
         </> : <p>{selectedNodes.length ? `${selectedNodes.length} nodes selected.` : 'Select a node to edit its inputs.'}</p>}
       </aside>
     </div>

@@ -1,14 +1,20 @@
 'use strict';
-const path=require('node:path');
+const {createAssetWindow,controlAssetWindow}=require('./asset-window.cjs');
 const {validateMaterialPreview}=require('./mx-preview-contract.cjs');
 class MxEditorWindow {
- constructor({BrowserWindow,dialog,url,parent,owner}){
-  Object.assign(this,{BrowserWindow,dialog,url,parent,owner});
+ constructor({BrowserWindow,dialog,url,owner}){
+  Object.assign(this,{BrowserWindow,dialog,url,owner});
   this.catalogPages=new WeakMap();
  }
  get active(){return !!this.window&&!this.window.isDestroyed();}
  async open(args){
-  if(this.active||this.opening)throw Error('Close the current MaterialX Editor first');
+  if(this.active){
+   if(this.window.isMinimized())this.window.restore();
+   this.window.focus();
+   if(args?.id===this.session?.asset.id)return null;
+   throw Error('Close the current MaterialX Editor first');
+  }
+  if(this.opening)throw Error('MaterialX Editor is opening');
   this.opening=true;
   try{
    const owner=this.owner();if(!owner||typeof args?.id!=='string')throw Error('Material unavailable');
@@ -16,7 +22,7 @@ class MxEditorWindow {
    if(!asset||this.owner()!==owner)throw Error('Material unavailable');
    const document=await owner.action('materialxRead',{id:asset.id});
    if(this.owner()!==owner||document?.id!==asset.id||typeof document.originalXml!=='string'||typeof document.xml!=='string')throw Error('Material unavailable');
-   const win=new this.BrowserWindow({parent:this.parent,width:1200,height:780,minWidth:850,minHeight:570,show:false,backgroundColor:'#171717',title:asset.name+' — MaterialX Editor',webPreferences:{preload:path.join(__dirname,'mx-editor-preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
+   const win=createAssetWindow(this.BrowserWindow,{title:asset.name+' — MaterialX Editor',width:1360,minWidth:960,preload:'mx-editor-preload.cjs'});
    this.window=win;const s=this.session={owner,asset,document,listing,busy:false,dirty:false};
    win.webContents.setWindowOpenHandler(()=>({action:'deny'}));win.webContents.on('will-navigate',(e,url)=>{if(url!==this.url)e.preventDefault();});
    win.on('close',e=>{if(s.busy){e.preventDefault();return;}if(s.dirty&&!s.discard){e.preventDefault();if(s.confirming)return;s.confirming=true;this.dialog.showMessageBox(win,{type:'warning',message:'Discard unsaved material changes?',buttons:['Keep Editing','Discard'],defaultId:0,cancelId:0}).then(r=>{if(r.response===1&&this.session===s){s.discard=true;win.close();}}).catch(()=>{}).finally(()=>{s.confirming=false;});}});
@@ -30,7 +36,15 @@ class MxEditorWindow {
   const w=this.window,s=this.session;
   const trusted=()=>this.active&&this.session===s&&s&&e.sender===w.webContents&&e.senderFrame===w.webContents.mainFrame&&e.senderFrame.url===this.url&&!e.senderFrame.detached&&this.owner()===s.owner;
   if(!trusted())throw Error('Untrusted MaterialX editor IPC');
-  if(action==='get')return {asset:s.asset,document:s.document,textures:s.listing.filter(a=>a.kind==='texture'&&a.root==='project'&&!a.error&&!a.missing)};
+  if(action==='window')return controlAssetWindow(w,args);
+  const textures=()=>s.listing.filter(a=>a.kind==='texture'&&a.root==='project'&&!a.error&&!a.missing);
+  if(action==='get')return {asset:s.asset,document:s.document,textures:textures()};
+  if(action==='textures'){
+   const listing=await s.owner.native('list');
+   if(!trusted()||!Array.isArray(listing))throw Error('Texture listing unavailable');
+   s.listing=listing;
+   return textures();
+  }
   if(action==='catalog'){
    if(!args||Object.keys(args).length!==1||!Number.isSafeInteger(args.offset)||args.offset<0||args.offset>4096)throw Error('Invalid MaterialX catalog page');
    let pages=this.catalogPages.get(s.owner);
@@ -61,10 +75,14 @@ class MxEditorWindow {
     s.document={...s.document,xml:result.xml,originalXml:result.xml};s.listing=result.items;s.dirty=false;return s.document;
    }
    if(action==='preview'){
-    if(!args||Object.keys(args).length!==2||!['sphere','cube','plane'].includes(args.primitive))throw Error('Invalid MaterialX preview request');
+    if(!args||Object.keys(args).some(key=>!['primitive','camera','xml'].includes(key))||
+       !['sphere','cube','plane'].includes(args.primitive)||
+       (args.xml!==undefined&&(typeof args.xml!=='string'||Buffer.byteLength(args.xml)>12000||!args.xml.trim())))
+        throw Error('Invalid MaterialX preview request');
     const camera=args.camera;
     if(!camera||Object.keys(camera).length!==7||!['yaw','pitch','distance','panX','panY','lightYaw','background'].every(k=>Number.isFinite(camera[k])))throw Error('Invalid MaterialX camera');
-    const frame=validateMaterialPreview(await s.owner.bridge.request('materialThumbnail',{materialx:s.asset.id,primitive:args.primitive,camera}));
+    const frame=validateMaterialPreview(await s.owner.bridge.request('materialThumbnail',{
+      materialx:s.asset.id,primitive:args.primitive,camera,...(args.xml!==undefined?{xml:args.xml}:{})}));
     if(!trusted()||frame.execution!=='materialx')throw Error('Expected native MaterialX preview');return frame;
    }
    throw Error('Unknown MaterialX editor command');

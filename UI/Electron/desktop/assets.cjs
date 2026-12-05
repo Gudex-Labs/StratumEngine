@@ -53,7 +53,9 @@ class Assets {
     this.operationBusy=true;
     try{
       if(command==='createMaterialX'){
-        if(Object.keys(args).length!==1||typeof args.folder!=='string')throw new Error('Invalid MaterialX destination');
+        if(Object.keys(args).some(key=>!['folder','baseColorTexture'].includes(key))||typeof args.folder!=='string'||
+           (args.baseColorTexture!==undefined&&(typeof args.baseColorTexture!=='string'||!args.baseColorTexture)))
+          throw new Error('Invalid MaterialX destination or base color texture');
         const result=await this.native(command,args);
         if(typeof result?.id!=='string'||!Array.isArray(result.items)||!result.items.some(item=>item.id===result.id&&item.kind==='materialx'&&!item.missing))throw new Error('Invalid MaterialX creation result');
         return result;
@@ -108,10 +110,15 @@ class Assets {
         const asset=await this.native('resolve',{id:args.id});
         if(asset.kind==='materialx'){
           if(command!=='assign')throw new Error('Materials cannot be instantiated as geometry');
+          const entities=args.entities===undefined?[args.entity]:args.entities;
+          if(!Array.isArray(entities)||entities.length<1||entities.length>64||
+             entities.some(id=>!Number.isSafeInteger(id)||id<=0)||new Set(entities).size!==entities.length)
+            throw Error('Select up to 64 distinct mesh entities');
           const report=await this.native('materialxGenerate',{id:asset.id});
           if(report?.previewCompatibility?.opaqueStandardSurface!==true)throw new Error(report?.previewCompatibility?.reason||'Unsupported MaterialX surface');
           // Preserve local descriptor for Detach. Only the registry-resolved ID is stored.
-          return this.levels.action('batch',{edits:[{command:'component',args:{id:args.entity,key:'mesh',action:'update',values:{materialAsset:asset.id}}}]});
+          return this.levels.action('batch',{edits:entities.map(id=>({command:'component',
+            args:{id,key:'mesh',action:'update',values:{materialAsset:asset.id}}}))});
         }
         if(asset.kind==='material'){
           if(command!=='assign')throw new Error('Materials cannot be instantiated as geometry');

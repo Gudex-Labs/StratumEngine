@@ -21,6 +21,12 @@ const upstreamNodes = new Set([
   'ND_dot_vector2', 'ND_dot_vector3',
 ]);
 export const canInsert = (definition: Definition) => upstreamNodes.has(definition.id);
+export const imageOutputs = [
+  {type: 'color3', label: 'Color (RGB)'},
+  {type: 'color4', label: 'Color + Alpha (RGBA)'},
+  {type: 'float', label: 'Grayscale data'},
+  {type: 'vector3', label: 'Normal or vector data'},
+] as const;
 export const canEditPort = (node: GraphNode, port: Port) => node.category !== 'standard_surface' ||
   !unsupportedSurfaceInputs.has(port.name);
 
@@ -224,6 +230,76 @@ export function editInput(xml: string, node: GraphNode, port: Port, value?: stri
   const element = context.node(node.id);
   if (value === undefined) findInput(element, port.name)?.remove();
   else writeInput(element, port, {value});
+  return finish(context);
+}
+
+function updateImageDefinition(element: Element, definition: Definition) {
+  element.setAttribute('type', definition.type);
+  element.setAttribute('nodedef', definition.id);
+  element.removeAttribute('version');
+  for (const input of authoredInputs(element)) {
+    if (!definition.inputs.some(port => port.name === attr(input, 'name') && port.type === attr(input, 'type')))
+      input.remove();
+  }
+}
+
+export function changeImageOutput(xml: string, nodes: GraphNode[], node: GraphNode, definition: Definition) {
+  if (node.category !== 'image' || definition.category !== 'image' || !canInsert(definition))
+    throw Error('Choose an output supported by Image Texture.');
+  if (node.type === definition.type) return xml;
+  if (nodes.some(other => other.inputs.some(port => port.source?.node === node.id && port.type !== definition.type)))
+    throw Error('Disconnect the current output before changing its type.');
+  const context = open(xml);
+  updateImageDefinition(context.node(node.id), definition);
+  return finish(context);
+}
+
+export function useImageAsBaseColor(xml: string, nodes: GraphNode[], image: GraphNode, definition: Definition) {
+  if (image.category !== 'image' || definition.id !== 'ND_image_color3')
+    throw Error('Choose an image to use for Base Color.');
+  const surface = nodes.find(node => node.required && node.category === 'standard_surface');
+  const color = surface?.inputs.find(port => port.name === 'base_color');
+  if (!surface || !color) throw Error('The material needs a Standard Surface.');
+  const context = open(xml);
+  const target = context.node(surface.id);
+  const weight = findInput(target, 'base');
+  if (weight && attr(weight, 'nodename') === image.id) weight.remove();
+  let id = image.id;
+  if (image.type !== 'color3') {
+    const shared = nodes.some(node => node.inputs.some(port => port.source?.node === image.id &&
+      (node.id !== surface.id || (port.name !== 'base' && port.name !== 'base_color'))));
+    let element = context.node(image.id);
+    if (shared) {
+      element = element.cloneNode(true) as Element;
+      id = uniqueName(context.nodes, image.id + '_color');
+      element.setAttribute('name', id);
+      setPosition(element, {x: image.at.x, y: image.at.y + 172});
+      context.root.append(element);
+    }
+    updateImageDefinition(element, definition);
+  }
+  writeInput(target, color, {nodename: id});
+  const roughness = surface.inputs.find(port => port.name === 'specular_roughness');
+  if (roughness && !roughness.authored) writeInput(target, roughness, {value: '0.55'});
+  return finish(context);
+}
+
+export function baseColorPreview(xml: string) {
+  const context = open(xml);
+  const material = [...context.nodes.values()].find(node => node.localName === 'surfacematerial');
+  const connected = material && findInput(material, 'surfaceshader');
+  const surface = connected && context.nodes.get(attr(connected, 'nodename'));
+  if (!surface || surface.localName !== 'standard_surface') throw Error('Base Color preview requires Standard Surface.');
+  const color = findInput(surface, 'base_color');
+  const values: Record<string, string> = {};
+  for (const key of ['value', 'nodename', 'output']) {
+    if (color?.hasAttribute(key)) values[key] = attr(color, key);
+  }
+  if (!Object.keys(values).length) values.value = '0.8, 0.8, 0.8';
+  for (const input of authoredInputs(surface)) input.remove();
+  for (const [name, value] of [['base', '0'], ['specular', '0'], ['emission', '1']])
+    writeInput(surface, {name, type: 'float', doc: '', value}, {value});
+  writeInput(surface, {name: 'emission_color', type: 'color3', doc: '', value: ''}, values);
   return finish(context);
 }
 

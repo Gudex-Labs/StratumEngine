@@ -241,8 +241,8 @@ app.whenReady().then(()=>{
   const displayChanged=()=>{++parentEvents.displayMetrics;restoreSurface();};
   screen.on('display-metrics-changed',displayChanged);
   win.once('closed',()=>screen.off('display-metrics-changed',displayChanged));
-  textureEditor=new (require('./texture-editor.cjs').TextureEditorWindow)({BrowserWindow,dialog,url:new URL("texture-editor.html",startUrl).href,parent:win,owner:()=>project&&!switching&&!closing&&bridge&&!bridge.closed?assets:null});
-  mxEditor=new (require('./mx-editor.cjs').MxEditorWindow)({BrowserWindow,dialog,url:new URL('mx-editor.html',startUrl).href,parent:win,owner:()=>project&&!switching&&!closing&&bridge&&!bridge.closed?assets:null});
+  textureEditor=new (require('./texture-editor.cjs').TextureEditorWindow)({BrowserWindow,dialog,url:new URL("texture-editor.html",startUrl).href,owner:()=>project&&!switching&&!closing&&bridge&&!bridge.closed?assets:null});
+  mxEditor=new (require('./mx-editor.cjs').MxEditorWindow)({BrowserWindow,dialog,url:new URL('mx-editor.html',startUrl).href,owner:()=>project&&!switching&&!closing&&bridge&&!bridge.closed?assets:null});
   ipcMain.handle('stratum:mx-editor',(e,action,args)=>mxEditor.action(e,action,args));
   ipcMain.handle('stratum:texture-editor',(e,action,args)=>textureEditor.action(e,action,args));
   ipcMain.handle('stratum:assets',(e,command,args)=>{
@@ -251,10 +251,10 @@ app.whenReady().then(()=>{
     // Legacy material authoring is retired until the MaterialX replacement is installed.
     if(['openMaterialEditor','material','updateMaterial','importMaterialX','exportMaterialX'].includes(command))throw Error('Legacy Material Editor retired; MaterialX migration pending');
     if(command==='openTextureEditor'||command==='openMaterialXEditor'){
-      if(assetEditorOpen())throw Error('Close the current asset editor first');
       return (command==='openTextureEditor'?textureEditor:mxEditor).open(args);
     }
-    if((assetEditorOpen())&&!['list','preview','assign','instantiate','openLevel'].includes(command))throw Error('Close the asset editor before changing project assets');
+    if(assetEditorOpen()&&!['list','preview','assign','instantiate','openLevel','importTexture','createMaterialX'].includes(command))
+      throw Error('Close the asset editor before changing existing project assets');
     return assets.action(command,args);
   });
   ipcMain.handle('stratum:level',(e,command,args)=>{

@@ -1,0 +1,20 @@
+.asset-titlebar {
+  flex: 0 0 40px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-left: 12px;
+  background: #15171a;
+  border-bottom: 1px solid #2a2d32;
+  color: #d9dce0;
+  user-select: none;
+  -webkit-app-region: drag;
+}
+.asset-titlebar > svg { flex: none; color: #a5b8ca; }
+.asset-titlebar strong { font-size: 12px; font-weight: 600; white-space: nowrap; }
+.asset-title { padding-left: 12px; border-left: 1px solid #383c43; color: #a9afb7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.asset-unsaved { color: #ddbd88; font-size: 11px; }
+.asset-titlebar .winbuttons { display: flex; flex: none; height: 100%; margin-left: auto; -webkit-app-region: no-drag; }
+.asset-titlebar .winbuttons button { display: grid; place-items: center; padding: 0; width: 44px; border: 0; border-radius: 0; background: transparent; color: inherit; }
+.asset-titlebar .winbuttons button:hover { background: #30343a; }
+.asset-titlebar .winbuttons button.winclose:hover { background: #ac323e; color: #fff; }
