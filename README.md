@@ -9,7 +9,7 @@
 ![OpenGL 4.5 Core](https://img.shields.io/badge/OpenGL-4.5%20Core-5586A4)
 ![Platform: Windows x64](https://img.shields.io/badge/platform-Windows%20x64-0078D4)
 
-[Quick start](#quick-start) · [Architecture](#architecture) · [Tests](#tests) · [Documentation](#documentation)
+[Quick start](#quick-start) · [Architecture](#architecture) · [Tests](#tests) · [Third-party licenses](THIRD_PARTY_NOTICES.md) · [Documentation](#documentation)
 
 </div>
 
@@ -17,7 +17,7 @@
 
 ## Overview
 
-Stratum Engine is a Windows x64 game engine built around a small Core and versioned native modules. The current milestone is **Stage 10 — Brushes and CSG**. The Electron workspace edits a native world with hierarchy, component properties, viewport picking, transform gizmos, asset management and editable Brush geometry. Level files retain brush operands and their editing history. The separate Brush Workshop project demonstrates native Boolean construction.
+Stratum Engine is a Windows x64 game engine built around a small Core and versioned native modules. Use Stratum Editor to build levels with editable brushes, place objects, import textures, and edit material graphs. You can preview materials in OpenGL or Vulkan and apply them to objects or individual brush faces. Open the [Material Showcase](examples/MaterialShowcase/README.md) to try these tools or the Brush Workshop to explore Boolean construction.
 ## Quick start
 
 Requires Windows 10/11 x64, Visual Studio 2022 or Build Tools with Desktop development with C++ (v143 and Windows SDK), CMake 3.28+, PowerShell, Node.js 22.13+ with npm, and a GPU driver supporting OpenGL 4.5 Core. See [third-party dependencies](docs/THIRD_PARTY_DEPENDENCIES.md) for the native shader and image libraries.

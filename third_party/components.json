@@ -1,0 +1,18 @@
+[
+  {"name":"Dear ImGui","version":"1.91.9b-docking","license":"MIT","purpose":"Native editor widgets","profile":"Native editor"},
+  {"name":"stb_rect_pack and stb_truetype","version":"Bundled with Dear ImGui","license":"MIT","purpose":"Font rasterization and atlas packing","profile":"Native editor"},
+  {"name":"SDL","version":"3.4.20","license":"Zlib","purpose":"Windows, input and OpenGL context creation","profile":"Engine"},
+  {"name":"yuv2rgb","version":"Bundled with SDL 3.4.20","license":"BSD-3-Clause","purpose":"SDL pixel format conversion","profile":"Engine"},
+  {"name":"JSON for Modern C++","version":"3.12.0","license":"MIT","purpose":"Project files, material graphs and editor messages","profile":"Engine"},
+  {"name":"Khronos OpenGL Registry headers","version":"Repository pin","license":"MIT","purpose":"OpenGL API declarations","profile":"Engine"},
+  {"name":"Khronos EGL Platform header","version":"Repository pin","license":"Khronos permissive notice","purpose":"Platform types used by OpenGL declarations","profile":"Engine"},
+  {"name":"MaterialX","version":"1.39.4","license":"Apache-2.0","purpose":"Material graph exchange and shader generation","profile":"Engine"},
+  {"name":"pugixml","version":"1.9, bundled with MaterialX","license":"MIT","purpose":"Reading and writing MaterialX documents","profile":"Engine"},
+  {"name":"DirectXTex","version":"may2026","license":"MIT","purpose":"Image decoding and texture processing","profile":"Engine"},
+  {"name":"Vulkan Headers and Loader","version":"From the installed Vulkan SDK","license":"Apache-2.0","purpose":"Vulkan API declarations and driver dispatch","profile":"Vulkan"},
+  {"name":"Shaderc","version":"From the installed Vulkan SDK","license":"Apache-2.0","purpose":"Compiling GLSL to SPIR-V","profile":"Vulkan"},
+  {"name":"glslang","version":"Bundled with SDK Shaderc","license":"BSD-3-Clause and additional notices","purpose":"GLSL front end","profile":"Vulkan"},
+  {"name":"SPIRV-Tools and SPIRV-Headers","version":"Bundled with SDK Shaderc","license":"Apache-2.0 and MIT","purpose":"SPIR-V processing and format definitions","profile":"Vulkan"},
+  {"name":"Chromium","version":"Bundled with Electron","license":"BSD-3-Clause and component licenses","purpose":"Rendering the desktop workspace","profile":"Electron"},
+  {"name":"Node.js","version":"Bundled with Electron","license":"MIT and component licenses","purpose":"Desktop process and project integration","profile":"Electron"}
+]

@@ -1,6 +1,7 @@
 #include <stratum/ui/editor_shell.hpp>
 #include "editor_chrome.hpp"
 #include "editor_commands.hpp"
+#include "stratum_third_party.hpp"
 #include <stratum/core/module_manager.hpp>
 #include <stratum/editor_window.h>
 #include <stratum/gl_window.h>
@@ -424,8 +425,29 @@ struct EditorShell::Impl {
         command_palette(mode,ortho);
         if(about){ImGui::OpenPopup("About Stratum");about=false;}
         if(ImGui::BeginPopupModal("About Stratum",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
-            ImGui::TextUnformatted("Stratum Engine — Professional UI & Widgets");
-            ImGui::TextUnformatted("Independent native C++ editor | Gudex Labs");ImGui::TextUnformatted(gpu.renderer);
+            ImGui::TextUnformatted("Stratum Engine by Gudex Labs");
+            ImGui::TextUnformatted(gpu.renderer);
+            ImGui::SeparatorText("Third-party software");
+            if(ImGui::BeginChild("components", ImVec2(580*dpi, 260*dpi))){
+                if(ImGui::BeginTable("licenses",3,ImGuiTableFlags_RowBg)){
+                    ImGui::TableSetupColumn("Component");
+                    ImGui::TableSetupColumn("Version");
+                    ImGui::TableSetupColumn("License");
+                    ImGui::TableHeadersRow();
+                    for(const auto& component:stratumThirdParty){
+                        ImGui::TableNextRow();
+                        for(int column=0;column<3;++column){
+                            ImGui::TableSetColumnIndex(column);
+                            ImGui::PushTextWrapPos();
+                            ImGui::TextUnformatted(component[column]);
+                            ImGui::PopTextWrapPos();
+                        }
+                    }
+                    ImGui::EndTable();
+                }
+            }
+            ImGui::EndChild();
+            ImGui::TextUnformatted("Full notices are in THIRD_PARTY_NOTICES.md.");
             if(ImGui::Button("Close"))ImGui::CloseCurrentPopup();ImGui::EndPopup();
         }
         ImGui::End();
