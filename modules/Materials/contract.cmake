@@ -1,0 +1,3 @@
+add_library(StratumMaterialContract INTERFACE)
+target_include_directories(StratumMaterialContract INTERFACE "${CMAKE_CURRENT_LIST_DIR}/include")
+target_link_libraries(StratumMaterialContract INTERFACE StratumJson)

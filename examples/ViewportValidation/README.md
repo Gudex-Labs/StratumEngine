@@ -1,0 +1,3 @@
+# ViewportValidation
+
+Editable fixture (40 entities), not a baked mesh. Original Brush Workshop CSG architecture is retained; additional pad tests hierarchy, signed scale, overlapping meshes and preview materials. `poses.json` is consumed by the offscreen diagnostic runner. Open via `Run-Viewport-Validation.ps1` to work on a disposable copy. Do not save manual edits into the source fixture. F on a selection or all entities frames the added pad. The existing preview texture palette is used; no imported textures or new material parameters. Manual focus and close/reopen checks are part of final QA.

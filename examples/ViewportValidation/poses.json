@@ -1,0 +1,226 @@
+{
+  "perspective": {
+    "width": 960,
+    "height": 540,
+    "mode": "lit",
+    "ortho": false,
+    "camera": {
+      "eye": [
+        -1200,
+        -1150,
+        850
+      ],
+      "target": [
+        -160,
+        0,
+        75
+      ],
+      "orthoHalfHeight": 760
+    },
+    "viewport": {
+      "up": [
+        0,
+        0,
+        1
+      ],
+      "fov": 51,
+      "showGrid": true
+    }
+  },
+  "top": {
+    "width": 960,
+    "height": 540,
+    "mode": "lit",
+    "ortho": true,
+    "camera": {
+      "eye": [
+        -160,
+        0,
+        1500
+      ],
+      "target": [
+        -160,
+        0,
+        75
+      ],
+      "orthoHalfHeight": 760
+    },
+    "viewport": {
+      "up": [
+        1,
+        0,
+        0
+      ],
+      "fov": 51,
+      "showGrid": true
+    }
+  },
+  "bottom": {
+    "width": 960,
+    "height": 540,
+    "mode": "lit",
+    "ortho": true,
+    "camera": {
+      "eye": [
+        -160,
+        0,
+        -1500
+      ],
+      "target": [
+        -160,
+        0,
+        75
+      ],
+      "orthoHalfHeight": 760
+    },
+    "viewport": {
+      "up": [
+        1,
+        0,
+        0
+      ],
+      "fov": 51,
+      "showGrid": true
+    }
+  },
+  "front": {
+    "width": 960,
+    "height": 540,
+    "mode": "lit",
+    "ortho": true,
+    "camera": {
+      "eye": [
+        -1660,
+        0,
+        75
+      ],
+      "target": [
+        -160,
+        0,
+        75
+      ],
+      "orthoHalfHeight": 760
+    },
+    "viewport": {
+      "up": [
+        0,
+        0,
+        1
+      ],
+      "fov": 51,
+      "showGrid": true
+    }
+  },
+  "back": {
+    "width": 960,
+    "height": 540,
+    "mode": "lit",
+    "ortho": true,
+    "camera": {
+      "eye": [
+        1340,
+        0,
+        75
+      ],
+      "target": [
+        -160,
+        0,
+        75
+      ],
+      "orthoHalfHeight": 760
+    },
+    "viewport": {
+      "up": [
+        0,
+        0,
+        1
+      ],
+      "fov": 51,
+      "showGrid": true
+    }
+  },
+  "right": {
+    "width": 960,
+    "height": 540,
+    "mode": "lit",
+    "ortho": true,
+    "camera": {
+      "eye": [
+        -160,
+        -1500,
+        75
+      ],
+      "target": [
+        -160,
+        0,
+        75
+      ],
+      "orthoHalfHeight": 760
+    },
+    "viewport": {
+      "up": [
+        0,
+        0,
+        1
+      ],
+      "fov": 51,
+      "showGrid": true
+    }
+  },
+  "left": {
+    "width": 960,
+    "height": 540,
+    "mode": "lit",
+    "ortho": true,
+    "camera": {
+      "eye": [
+        -160,
+        1500,
+        75
+      ],
+      "target": [
+        -160,
+        0,
+        75
+      ],
+      "orthoHalfHeight": 760
+    },
+    "viewport": {
+      "up": [
+        0,
+        0,
+        1
+      ],
+      "fov": 51,
+      "showGrid": true
+    }
+  },
+  "ortho": {
+    "width": 960,
+    "height": 540,
+    "mode": "lit",
+    "ortho": true,
+    "camera": {
+      "eye": [
+        -1200,
+        -1150,
+        850
+      ],
+      "target": [
+        -160,
+        0,
+        75
+      ],
+      "orthoHalfHeight": 760
+    },
+    "viewport": {
+      "up": [
+        0,
+        0,
+        1
+      ],
+      "fov": 51,
+      "showGrid": true
+    }
+  }
+}

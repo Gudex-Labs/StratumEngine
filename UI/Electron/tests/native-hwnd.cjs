@@ -1,0 +1,524 @@
+'use strict';
+// Run as an Electron main script against the real Win32/WGL bridge.
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const {setTimeout:delay}=require('node:timers/promises');
+const {app,BaseWindow,BrowserWindow,WebContentsView,desktopCapturer,screen,nativeImage}=require('electron');
+const {Bridge}=require('../desktop/bridge.cjs');
+const {descriptor}=require('../desktop/hwnd-presentation.cjs');
+const {outlineMasks,countOrange,hasBothOutlines}=require('./hwnd-outline-qa.cjs');
+
+const root=path.resolve(__dirname,'../../..');
+const vulkan=process.argv.includes('--vulkan');
+const exe=path.join(root,'out/windows-msvc/bin/Release',vulkan?'StratumEditorBridgeVulkan.exe':'StratumEditorBridge.exe');
+const output=process.env.STRATUM_HWND_TEST_LOG;
+const partitioned=process.argv.includes('--partitioned');
+const transparent=process.argv.includes('--transparent-root')||(!partitioned&&!process.argv.includes('--opaque-root'));
+const transparentContent=process.argv.includes('--transparent-content')||(!partitioned&&!process.argv.includes('--opaque-content'));
+const production=transparent&&transparentContent&&!partitioned;
+const diagnostic={attempts:[],log:[]};
+if(!output)throw new Error('Set STRATUM_HWND_TEST_LOG to a local result file');
+
+async function createWindow(){
+  const area=screen.getPrimaryDisplay().workArea;
+  assert.ok(area.width>=960&&area.height>=600,'HWND QA requires a visible 960x600 DIP desktop work area');
+  const bounds={x:area.x+Math.floor((area.width-960)/2),y:area.y+Math.floor((area.height-600)/2),
+    width:960,height:600,frame:false,show:false,
+    ...(transparent?{transparent:true,backgroundColor:'#00000000'}:{backgroundColor:'#282828'})};
+  if(!partitioned){
+    const win=new BrowserWindow(bounds);
+    const background=transparentContent?'transparent':'%23282828';
+    await win.loadURL(`data:text/html,<body style="background:${background};color:white">Stratum HWND integration</body>`);
+    return win;
+  }
+  const win=new BaseWindow(bounds);
+  for(const [name,rect] of [
+    ['Toolbar',{x:0,y:0,width:960,height:95}],
+    ['Details',{x:670,y:95,width:290,height:377}],
+    ['Content',{x:0,y:472,width:960,height:128}]
+  ]){
+    const view=new WebContentsView({webPreferences:{sandbox:true,contextIsolation:true}});
+    win.contentView.addChildView(view);
+    view.setBounds(rect);
+    await view.webContents.loadURL('data:text/html,<body style="background:%23282828;color:white">'+name+'</body>');
+    win.once('closed',()=>view.webContents.close());
+  }
+  return win;
+}
+
+// Map DIPs to the actual returned thumbnail, not to an assumed pixel size.
+// The desktop capture can be downscaled by the OS/Electron.
+async function captureViewport(win,suffix=""){
+  const b=win.getContentBounds(),d=screen.getDisplayMatching(b);
+  const rect={x:b.x+24,y:b.y+100,width:632,height:360};
+  assert.ok(rect.x>=d.bounds.x&&rect.y>=d.bounds.y&&
+    rect.x+rect.width<=d.bounds.x+d.bounds.width&&rect.y+rect.height<=d.bounds.y+d.bounds.height,
+    'Expected the entire test viewport on one display');
+  const sources=await desktopCapturer.getSources({types:['screen'],thumbnailSize:{width:Math.round(d.size.width*d.scaleFactor),height:Math.round(d.size.height*d.scaleFactor)}});
+  const source=sources.find(s=>s.display_id===String(d.id))??
+    (sources.length===1&&screen.getAllDisplays().length===1&&!sources[0].display_id?sources[0]:undefined);
+  assert.ok(source,`No desktop capture for display ${d.id}; available display IDs: ${sources.map(s=>s.display_id).join(', ')}`);
+  const shot=source.thumbnail;
+  assert.ok(shot&&!shot.isEmpty(),'Expected the real desktop compositor capture');
+  const size=shot.getSize(1),bitmap=shot.toBitmap({scaleFactor:1});
+  assert.equal(bitmap.length,size.width*size.height*4,'Unexpected desktop bitmap stride');
+  const sx=size.width/d.bounds.width,sy=size.height/d.bounds.height;
+  const x=Math.round((rect.x-d.bounds.x)*sx),y=Math.round((rect.y-d.bounds.y)*sy);
+  const right=Math.round((rect.x+rect.width-d.bounds.x)*sx),bottom=Math.round((rect.y+rect.height-d.bounds.y)*sy);
+  const width=right-x,height=bottom-y;
+  assert.ok(width>0&&height>0&&x>=0&&y>=0&&right<=size.width&&bottom<=size.height,'Invalid desktop capture crop');
+  const pixels=Buffer.alloc(width*height*4);
+  for(let row=0;row<height;row++)bitmap.copy(pixels,row*width*4,((y+row)*size.width+x)*4,((y+row)*size.width+right)*4);
+  const crop=nativeImage.createFromBitmap(pixels,{width,height,scaleFactor:1});
+  const file=output.replace(/\.json$/i,'')+suffix+'.png';
+  fs.writeFileSync(file,crop.toPNG());
+  const colors=new Set();
+  for(let i=0;i<pixels.length;i+=4)colors.add(pixels.readUInt32LE(i)&0xffffff);
+  const result={partitioned,transparent,transparentContent,scale:d.scaleFactor,displayId:d.id,displayBounds:d.bounds,
+    windowBounds:b,thumbnailSize:size,crop:{x,y,width,height},focused:win.isFocused(),visible:win.isVisible(),file,
+    colorCount:colors.size,visibleScene:colors.size>60,digest:require('node:crypto').createHash('sha256').update(pixels).digest('hex'),gpuFeatures:app.getGPUFeatureStatus()};
+  Object.defineProperty(result,'pixels',{value:pixels}); // excluded from JSON
+  return result;
+}
+
+// Compare the central scene, not the changing FPS HUD or corner axis.
+function sceneChange(a,b){
+  const {width,height}=a.crop;
+  if(width!==b.crop.width||height!==b.crop.height)return 0;
+  let changed=0,total=0;
+  for(let y=Math.floor(height*.2);y<Math.floor(height*.8);y++){
+    for(let x=Math.floor(width*.2);x<Math.floor(width*.8);x++){
+      const i=(y*width+x)*4;
+      if(Math.max(Math.abs(a.pixels[i]-b.pixels[i]),Math.abs(a.pixels[i+1]-b.pixels[i+1]),Math.abs(a.pixels[i+2]-b.pixels[i+2]))>12)changed++;
+      total++;
+    }
+  }
+  return changed/Math.max(1,total);
+}
+
+// Allow DWM/Chromium to settle. Never accept a missing or flat desktop image.
+async function waitForVisibleScene(win,bridge,mode="lit",previous){
+  let lastError;
+  for(let i=0;i<10;i++){
+    await delay(i===0?300:500);
+    const status=await bridge.request('hwndStatus');
+    diagnostic.lastStatus=status;
+    try{
+      const visual=await captureViewport(win,`-${mode}-${i+1}`);
+      const changedFraction=previous?sceneChange(previous,visual):null;
+      diagnostic.attempts.push({mode,visual,presented:status.stats.presented,changedFraction});
+      if((!(production||app.commandLine.hasSwitch('disable-direct-composition'))||visual.visibleScene)&&
+         status.stats.presented>3&&(!previous||changedFraction>.005))return visual;
+    }catch(error){lastError=error;diagnostic.attempts.push({mode,error:String(error),presented:status.stats.presented});}
+  }
+  assert.fail(`Expected a visibly composed ${mode} scene after 10 desktop captures. ${lastError?String(lastError):'See RGB color counts and cropped screenshots in the result JSON.'}`);
+}
+
+async function run(){
+  assert.equal(process.platform,'win32');
+  const win=await createWindow();
+  // This is a disposable QA window, not the editor. Desktop screenshots
+  // must not be covered by PowerShell, notifications from ordinary windows,
+  // or another application while the native child presents.
+  win.setAlwaysOnTop(true);
+  win.show();
+  win.focus();
+  const open=()=>new Bridge(exe,[],{cwd:path.dirname(exe),env:{...process.env,
+    STRATUM_HWND_PARENT:descriptor(win,process.pid),...(vulkan?{STRATUM_VULKAN_VALIDATION:'1'}:{})}});
+  const bridge=open(),log=diagnostic.log;
+  bridge.on('log',value=>log.push(value));
+  bridge.on('offline',value=>{diagnostic.lastBridgeExit=value;});
+  let next,previewRoot;
+  try{
+    const ready=await bridge.ready;assert.equal(ready.backend,'hwnd');assert.equal(ready.version,vulkan?'0.1.0-editor.hwnd.8-vulkan.1':'0.1.0-editor.hwnd.8');assert.equal(ready.graphicsApi,vulkan?'Vulkan':'OpenGL');assert.equal(ready.graphicsContract,1);assert.equal(ready.graphicsFeatures&63,vulkan?31:63);
+    let generation=0;
+    const configure=({occlusions=[],paused=false,renderScale=1,right=656,mode='lit',projection='perspective',selection=[],focusRequest=0,aa='off',exposure=0,previewLighting=true,shadowSize=1024,sky=true,gameView=false}={})=>bridge.request('hwndConfigure',{
+      fps:60,vsync:false,paused,renderScale,surface:{left:24,top:100,right,bottom:460,visible:true,occlusions,generation:++generation},
+      editor:{projection,selection,tool:'select',space:'world',snap:0,brushMode:'object',brushIndex:0,
+        speed:1,showStats:true,gameView,focus:null,reset:0,focusRequest,modal:false,popup:occlusions.length>0,fov:51},
+      frame:{mode,aa,exposure,previewLighting,shadowSize,sky,viewport:{fov:51,showGrid:true}}
+    });
+    await configure();
+    const visual=await waitForVisibleScene(win,bridge);
+    const first=await bridge.request('hwndStatus');
+    diagnostic.first=first;
+    assert.ok(first.stats.presented>3,'Expected swaps without per-frame RPC');
+    assert.equal(first.stats.framebufferReadBytes,0);
+    assert.equal(first.stats.errors,0);
+    assert.equal(first.stats.debugHigh,0);
+    assert.ok(first.stats.overlayTriangles>20);
+    assert.equal(first.surface.doubleBuffered,true);
+    assert.equal(first.surface.setWindowPos,1);
+    assert.equal(first.surface.showWindow,1);
+    assert.equal(first.dropTarget,true);
+    if(production||app.commandLine.hasSwitch('disable-direct-composition'))assert.ok(visual.visibleScene,'Expected a visibly composed scene');
+    assert.equal(first.stats.width,first.stats.drawableWidth);
+    assert.equal(first.stats.height,first.stats.drawableHeight);
+    assert.equal(first.surface.inputOverflows,0);
+    if(production){
+      await configure({mode:'wireframe'});
+      const wire=await waitForVisibleScene(win,bridge,'wireframe',visual);
+      diagnostic.wire=wire;
+      assert.ok(wire.visibleScene,'Wireframe must also be visible on the desktop');
+      assert.ok(sceneChange(visual,wire)>.005,'Changing native shading must visibly change the central scene, not just the HUD');
+      for(const mode of ['unlit','normals','depth']){
+        await configure({mode});
+        let presented;
+        for(let i=0;i<100;++i){await delay(30);const current=await bridge.request('hwndStatus');if(current.stats.mode===mode){presented=current.stats;break;}}
+        assert.ok(presented,`Expected native ${mode} frame`);
+        const image=await waitForVisibleScene(win,bridge,mode,visual);
+        assert.ok(sceneChange(visual,image)>.005,`${mode} must visibly change the central scene`);
+        diagnostic[mode]=image;
+      }
+      await configure({gameView:true});
+      let game;
+      for(let i=0;i<100;++i){await delay(30);const current=await bridge.request('hwndStatus');if(current.stats.mode==='lit'&&current.stats.overlayTriangles===0){game=current.stats;break;}}
+      assert.ok(game&&game.draws>0,'Game View suppresses native overlays, not scene draws');
+      await configure();
+      let restored;
+      for(let i=0;i<100;++i){await delay(30);const current=await bridge.request('hwndStatus');if(current.stats.mode==='lit'&&current.stats.overlayTriangles>0){restored=current.stats;break;}}
+      assert.ok(restored,'Game View restores editor overlays');
+    }
+    // Real production presentation: wait for the requested pipeline revision to be rendered.
+    const pipelineQA=[];
+    for(const [aa,requested] of [['fxaa',1],['msaa2',2],['msaa4',4],['off',0]]){
+      await configure({aa,exposure:aa==='off'?0:-.5});
+      let observed;
+      for(let i=0;i<100;++i){await delay(30);const next=await bridge.request('hwndStatus');const p=next.stats.pipeline;
+        if(p?.requestedAA===requested&&p.exposureEV===(aa==='off'?0:-.5)){observed=next.stats;break;}}
+      assert.ok(observed,'Expected a presented frame with requested AA');
+      const p=observed.pipeline;
+      assert.equal(p.sceneColor,'RGBA16F');assert.equal(p.displayColor,'SRGB8_ALPHA8');
+      assert.ok(requested===0?p.activeAA===0:requested===1?p.activeAA===1:requested===2?[1,2].includes(p.activeAA):[1,2,4].includes(p.activeAA));
+      assert.equal(p.samples,p.activeAA>1?p.activeAA:1);
+      assert.equal(observed.errors,0);assert.equal(observed.framebufferReadBytes,0);
+      pipelineQA.push(p);
+    }
+    diagnostic.pipelineQA=pipelineQA;
+    diagnostic.lightingQA=[];
+    for(const [enabled,shadowSize,sky] of [[true,2048,false],[true,0,true],[false,0,false],[true,1024,true]]){
+      await configure({previewLighting:enabled,shadowSize,sky});
+      let observed;
+      for(let i=0;i<100;++i){await delay(30);const next=await bridge.request('hwndStatus');const l=next.stats.lighting;
+        if(l?.enabled===enabled&&l.shadowSize===shadowSize&&l.sky===sky&&l.cascadeCount===(shadowSize&&enabled?3:0)&&l.gpuTimerIncludesShadows===true){observed=next.stats;break;}}
+      assert.ok(observed,'Expected actual presented lighting settings');
+      assert.equal(observed.errors,0);assert.equal(observed.framebufferReadBytes,0);
+      diagnostic.lightingQA.push(observed.lighting);
+    }
+    await assert.rejects(bridge.request('capture'),/HWND presentation only/);
+    await assert.rejects(bridge.request('hwndFrame'),/Unknown method/);
+    const hit={left:35,top:110,right:155,bottom:225};
+    await configure({occlusions:[hit]});
+    await configure({occlusions:[hit]});
+    await delay(80);
+    const clipped=await bridge.request('hwndStatus');
+    assert.equal(clipped.surface.clipUpdates,1);
+    assert.equal(clipped.surface.setWindowPos,1);
+    assert.equal(clipped.surface.showWindow,1);
+    const pauseAck=await configure({paused:true,renderScale:.5,right:624});
+    let scaled;
+    for(let i=0;i<100;++i){
+      await delay(30);
+      const state=await bridge.request('hwndStatus');
+      diagnostic.pauseLastStatus=state;
+      if(state.camera?.configuration===pauseAck.configuration&&state.camera.presented===state.stats.presented){scaled=state;break;}
+    }
+    assert.ok(scaled,'Expected paused resize configuration to be presented');
+    diagnostic.pauseBaseline=scaled;
+    assert.equal(scaled.stats.width,Math.floor(scaled.stats.drawableWidth/2));
+    assert.equal(scaled.surface.setWindowPos,2);
+    assert.equal(scaled.targetExtentChanges,2);
+    diagnostic.pauseSamples=[];
+    for(let i=0;i<3;++i){
+      await delay(100);
+      const state=await bridge.request('hwndStatus');
+      diagnostic.pauseSamples.push(state);
+      assert.equal(state.stats.presented,scaled.stats.presented,
+        'Paused viewport must not present extra idle frames after the resize frame');
+    }
+    await bridge.request('hwndSuspend');
+    assert.equal((await bridge.request('hwndStatus')).surface.showWindow,2);
+    await configure();
+    await delay(80);
+    assert.equal((await bridge.request('hwndStatus')).surface.showWindow,3);
+    // Real production camera regression, after the unchanged visual checks.
+    const world=(command,args={})=>bridge.request('world',{command,args});
+    const {randomUUID}=require('node:crypto');
+    let previewProject;
+    if(vulkan){previewRoot=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'stratum-vk-material-'));previewProject=require('../desktop/projects.cjs').createProject(previewRoot,{name:'Vulkan Material QA',description:''});}
+    await world('new',{id:randomUUID(),project:previewProject?.id??randomUUID(),name:'Camera QA'});
+    const a=(await world('create',{name:'Left cube',primitive:'cube'})).affected;
+    const b=(await world('create',{name:'Right cube',primitive:'cube'})).affected;
+    await world('transform',{id:a,position:[-300,0,0]});
+    await world('transform',{id:b,position:[500,0,0]});
+    // Require a camera snapshot from an actual swap of the requested configuration.
+    // Never use a live "focusing=false" flag with a previous animation frame.
+    const waitCamera=async(name,configuration,predicate)=>{
+      const report={name,configuration,attempts:0};
+      (diagnostic.cameraWaits??=[]).push(report);
+      for(let i=0;i<100;++i){
+        await delay(30);
+        const state=await bridge.request('hwndStatus'),camera=state.camera;
+        report.attempts=i+1;report.lastCamera=camera;report.lastPresented=state.stats.presented;
+        if(camera?.frame&&camera.configuration>=configuration&&camera.presented===state.stats.presented&&
+          !camera.focusing&&predicate(camera))return camera;
+      }
+      assert.fail(`Native camera did not present expected state: ${name}, configuration ${configuration}. Last camera: ${JSON.stringify(report.lastCamera)}`);
+    };
+    const requestCamera=async(name,options,predicate)=>{
+      const ack=await configure(options);
+      assert.ok(Number.isSafeInteger(ack.configuration)&&ack.configuration>0,'Missing native configuration acknowledgement');
+      return waitCamera(name,ack.configuration,predicate);
+    };
+    const initial=await requestCamera('initial perspective',{},c=>c.projection==='perspective');
+    diagnostic.cameraQA={initial};
+    const top=await requestCamera('focus top',{projection:'top',selection:[a,b],focusRequest:1},
+      c=>c.projection==='top'&&Math.abs(c.frame.target[0]-100)<.1&&c.frame.orthoHalfHeight>500);
+    diagnostic.cameraQA.top=top;
+    assert.ok(top.up.every((v,i)=>v===[1,0,0][i]),"Exact top camera up (including signed zero)");
+    diagnostic.cameraQA.front=await requestCamera('focus front',{projection:'front',selection:[a,b],focusRequest:2},
+      c=>c.projection==='front'&&Math.abs(c.frame.target[0]-100)<.1&&c.up[2]===1);
+    const restored=await requestCamera('restore perspective',{projection:'perspective',selection:[a,b],focusRequest:2},
+      c=>c.projection==='perspective'&&JSON.stringify(c.frame)===JSON.stringify(initial.frame));
+    diagnostic.cameraQA.restored=restored;
+    assert.deepEqual(restored.frame,initial.frame);
+    const restoredTop=await requestCamera('restore top',{projection:'top',selection:[a,b],focusRequest:2},
+      c=>c.projection==='top'&&JSON.stringify(c.frame)===JSON.stringify(top.frame));
+    assert.deepEqual(restoredTop.frame,top.frame);
+    diagnostic.cameraQA.restoredTop=restoredTop;
+    // Both real backends must present orange contours for two separated objects.
+    // Use the exact presented camera, render extent and native projected edges.
+    // Retain the original orange thresholds and >12 new pixels per object.
+    if(production){
+      const options={projection:'top',focusRequest:2,previewLighting:false,shadowSize:0,sky:false};
+      const cameraMatches=c=>c.projection==='top'&&JSON.stringify(c.frame)===JSON.stringify(top.frame);
+      const baselineCamera=await requestCamera('outline baseline',{...options,selection:[]},cameraMatches);
+      const baselineStatus=await bridge.request('hwndStatus');
+      assert.ok(baselineStatus.camera?.configuration===baselineCamera.configuration&&cameraMatches(baselineStatus.camera),'Baseline camera changed');
+      assert.ok(baselineStatus.stats.draws>=2&&baselineStatus.stats.errors===0,'Expected two rendered cubes in baseline');
+      const view={width:baselineStatus.stats.width,height:baselineStatus.stats.height,ortho:true,
+        camera:baselineCamera.frame,viewport:{fov:51,up:baselineCamera.up,showGrid:true}};
+      const geometry=await world('selectionOutlines',{ids:[a,b],view});
+      diagnostic.selectionQA={view,geometry,baselineStatus,attempts:[]};
+      // Camera and geometry are known before the selected frame; no pixels
+      // from the actual contour are inferred or substituted by the CPU result.
+      win.moveTop();win.focus();
+      await delay(300);
+      const baselineShot=await captureViewport(win,'-outline-baseline');
+      const masks=outlineMasks(geometry,[a,b],view,baselineShot.crop);
+      const baseline=countOrange(baselineShot,masks);
+      Object.assign(diagnostic.selectionQA,{baseline,baselineVisual:baselineShot,regions:masks.map(({id,count,half})=>({id,count,half}))});
+      const selectedCamera=await requestCamera('outline multi-select',{...options,selection:[a,b]},cameraMatches);
+      let selected,shot;
+      win.moveTop();win.focus();
+      for(let i=0;i<10;i++){
+        await delay(i===0?300:500);
+        const status=await bridge.request('hwndStatus');
+        assert.ok(status.camera?.configuration===selectedCamera.configuration&&cameraMatches(status.camera),'Selected camera changed');
+        assert.ok(status.stats.draws>=2&&status.stats.errors===0,'Expected two rendered cubes in selected frame');
+        assert.equal(status.stats.width,view.width);assert.equal(status.stats.height,view.height);
+        shot=await captureViewport(win,`-outline-selected-${i+1}`);
+        assert.deepEqual(shot.crop,baselineShot.crop,'Desktop capture crop changed during outline test');
+        assert.deepEqual(shot.windowBounds,baselineShot.windowBounds,'QA window moved during outline test');
+        assert.equal(shot.displayId,baselineShot.displayId,'QA display changed during outline test');
+        selected=countOrange(shot,masks);
+        diagnostic.selectionQA.attempts.push({selected,status,visual:shot});
+        if(hasBothOutlines(baseline,selected))break;
+      }
+      Object.assign(diagnostic.selectionQA,{selected,file:shot?.file});
+      assert.ok(hasBothOutlines(baseline,selected),`Expected orange outlines on both projected objects: ${JSON.stringify({baseline,selected,file:shot?.file,regions:diagnostic.selectionQA.regions,baselineOverlayTriangles:baselineStatus.stats.overlayTriangles,selectedOverlayTriangles:diagnostic.selectionQA.attempts.at(-1)?.status.stats.overlayTriangles})}`);
+      // Simulate the real parent being minimized and restored; preserve the two IDs
+      // and verify a newly presented frame with both visible outlines, not only a stale image.
+      const beforeRestore=await bridge.request('hwndStatus');
+      win.minimize();
+      let hidden;
+      for(let i=0;i<50;i++){await delay(60);hidden=await bridge.request('hwndStatus');if(hidden.suspended)break;}
+      assert.equal(hidden?.suspended,true,'Native surface must suspend on parent minimization');
+      assert.deepEqual(hidden.selection,[a,b],'Minimization must not clear native selection');
+      win.restore();
+      for(let i=0;i<50&&win.isMinimized();i++)await delay(60);
+      assert.equal(win.isMinimized(),false,'QA parent did not restore');
+      win.moveTop();win.focus();await delay(200);
+      const recovery=await configure({...options,selection:[a,b]});
+      await waitCamera('restored window',recovery.configuration,cameraMatches);
+      const recovered=await bridge.request('hwndStatus');
+      assert.equal(recovered.suspended,false);assert.deepEqual(recovered.selection,[a,b]);
+      assert.ok(recovered.stats.presented>beforeRestore.stats.presented,'Recovery must present a new frame');
+      let recoveryPixels;
+      for(let i=0;i<10;i++){await delay(i===0?300:500);const image=await captureViewport(win,`-restore-outline-${i+1}`);
+        assert.deepEqual(image.crop,baselineShot.crop,'Restored viewport crop changed');
+        recoveryPixels=countOrange(image,masks);if(hasBothOutlines(baseline,recoveryPixels))break;}
+      assert.ok(hasBothOutlines(baseline,recoveryPixels),'Restored window must show both original outlines');
+      diagnostic.restoreQA={hidden,recovered,selection:recovered.selection,recoveryPixels};
+    }
+    if(vulkan){
+      const center=(await world('create',{name:'Shared world pixel probe',primitive:'cube'})).affected;
+      await world('transform',{id:center,position:[100,-120,0],scale:[2,2,2]});
+      const old=(await world('get')).entities.find(e=>e.id===center).transform;
+      await requestCamera('shared world top',{projection:'top',selection:[],focusRequest:2,previewLighting:false,shadowSize:0,sky:false},c=>c.projection==='top');
+      const before=await waitForVisibleScene(win,bridge,'shared-world-before');
+      await world('transform',{id:center,position:[100,120,0]});
+      const moved=await waitForVisibleScene(win,bridge,'shared-world-moved',before);
+      assert.notDeepEqual((await world('get')).entities.find(e=>e.id===center).transform,old);
+      await world('undo');
+      const restoredImage=await waitForVisibleScene(win,bridge,'shared-world-undo',moved);
+      assert.deepEqual((await world('get')).entities.find(e=>e.id===center).transform,old);
+      diagnostic.sharedWorldQA={before:before.digest,moved:moved.digest,restored:restoredImage.digest};
+      // Real Vulkan offscreen preview in the production bridge; no alternate GL path.
+      const asset=(command,args={})=>bridge.request('assets',{command,args});
+      await asset('bind',{root:previewProject.root,project:previewProject.id});
+      const fixtureDir=path.join(root,'tests','fixtures','textures');
+      const imported=async name=>{const file=path.join(fixtureDir,name+'.png');const list=await asset('importTexture',{source:file,folder:''});const item=list.find(x=>x.path===name+'.stratumtexture');assert.ok(item&&!item.error);return item;};
+      const imageA=await imported('Stage12-Albedo'),imageB=await imported('Stage12-Cyan');
+      const snapshot=await world('get'),serialized=await world('export');
+      const camera={yaw:-130,pitch:32,distance:350,panX:0,panY:0,lightYaw:-140,background:.03};
+      const material={preset:'none',tint:[1,1,1]};
+      const validate=require('../desktop/material-editor.cjs').validateMaterialPreview;
+      const {measurePreviewPixels,requireVisiblePreview,requireCenteredLitCube}=require('./material-preview-qa.cjs');
+      diagnostic.materialPreviewSamples=[];
+      const preview=async (mat=material,primitive='cube',view=camera)=>{
+        const frame=validate(await bridge.request('materialThumbnail',{primitive,material:mat,camera:view}));
+        assert.equal(frame.backend,'Vulkan');assert.equal(frame.width,384);assert.equal(frame.height,384);
+        const bmp=Buffer.from(frame.url.split(',')[1],'base64');
+        const file=output.replace(/\.json$/i,'')+`-material-${String(diagnostic.materialPreviewSamples.length+1).padStart(2,'0')}.bmp`;
+        fs.writeFileSync(file,bmp);
+        const metrics=measurePreviewPixels(bmp,frame.width,view.background);
+        const result={digest:require('node:crypto').createHash('sha256').update(bmp).digest('hex'),...metrics,file};
+        // Preserve real pixels and metrics even if a later assertion fails.
+        diagnostic.materialPreviewSamples.push({primitive,material:mat,camera:view,...result});
+        console.log(`Material preview ${diagnostic.materialPreviewSamples.length}: center RGB ${metrics.center.join(',')}, clear ${metrics.expectedBackground}, foreground ${(100*metrics.foreground/metrics.total).toFixed(1)}%, ${file}`);
+        requireVisiblePreview(metrics);
+        return result;
+      };
+      const control=await preview();requireCenteredLitCube(control);
+      const aMat={...material,texture:imageA.id},bMat={...material,texture:imageB.id};
+      const first=await preview(aMat),second=await preview(bMat);
+      assert.notEqual(first.digest,control.digest);assert.notEqual(second.digest,control.digest);assert.notEqual(first.digest,second.digest,'Two imported images must not both resolve to the missing texture');
+      assert.ok(second.center[1]>second.center[0]+20&&second.center[2]>second.center[0]+20,'Cyan texture must reach the Vulkan framebuffer');
+      const graph={version:1,nodes:[{id:'sample',type:'TextureSample',x:0,y:0,value:imageA.id},{id:'out',type:'Output',x:300,y:0,value:null}],links:[{from:'sample',to:'out',pin:'Base Color'}]};
+      const graphFrame=validate(await bridge.request('materialThumbnail',{primitive:'cube',graph,camera}));
+      assert.equal(graphFrame.execution,'graph');assert.equal(graphFrame.backend,'Vulkan');
+      const graphPixels=Buffer.from(graphFrame.url.split(',')[1],'base64'),legacyPixels=fs.readFileSync(first.file);
+      let different=0;for(let i=54;i<graphPixels.length;i++)if(Math.abs(graphPixels[i]-legacyPixels[i])>2)different++;
+      assert.ok(different/(graphPixels.length-54)<.001,'Generated graph and equivalent descriptor must render the same pixels within rounding tolerance');
+      const graphStats=await bridge.request('graphShaderStats');assert.equal(graphStats.backend,'Vulkan');assert.equal(graphStats.execution,'graph');
+      assert.ok(graphStats.preview.compiled>=1&&graphStats.preview.draws>=1&&graphStats.preview.pipelineBuilds>=1,'Preview must execute generated Vulkan SPIR-V');assert.equal(graphStats.preview.failures,0);
+      const layoutOnly=structuredClone(graph);layoutOnly.nodes[0].x=80;const same=validate(await bridge.request('materialThumbnail',{primitive:'cube',graph:layoutOnly,camera}));assert.equal(same.url,graphFrame.url);
+      const reused=await bridge.request('graphShaderStats');assert.equal(reused.preview.compiled,graphStats.preview.compiled);assert.equal(reused.preview.pipelineBuilds,graphStats.preview.pipelineBuilds);assert.ok(reused.preview.hits>graphStats.preview.hits&&reused.preview.draws>graphStats.preview.draws);
+      const darker=structuredClone(graph);darker.nodes.push({id:'factor',type:'Constant',x:0,y:200,value:.35},{id:'mul',type:'Multiply',x:180,y:0,value:null});darker.links=[{from:'sample',to:'mul',pin:'A'},{from:'factor',to:'mul',pin:'B'},{from:'mul',to:'out',pin:'Base Color'}];
+      const darkerFrame=validate(await bridge.request('materialThumbnail',{primitive:'cube',graph:darker,camera}));assert.notEqual(darkerFrame.url,graphFrame.url);assert.equal(darkerFrame.execution,'graph');
+      const darkerPixels=measurePreviewPixels(Buffer.from(darkerFrame.url.split(',')[1],'base64'),384,camera.background);requireVisiblePreview(darkerPixels);assert.ok(darkerPixels.center.reduce((a,b)=>a+b,0)<first.center.reduce((a,b)=>a+b,0),'Multiply must darken the generated preview');
+      const compiled=await bridge.request('graphShaderStats');assert.ok(compiled.preview.compiled>reused.preview.compiled&&compiled.preview.draws>reused.preview.draws);
+      const invalidGraph=structuredClone(graph);invalidGraph.links[0].pin='Metallic';await assert.rejects(bridge.request('materialThumbnail',{primitive:'cube',graph:invalidGraph,camera}),/input pin/);
+      const {verifyPbrPreview}=require('./pbr-preview-qa.cjs');
+      diagnostic.pbrPreviewQA=await verifyPbrPreview(args=>bridge.request('materialThumbnail',args),'Vulkan',384,camera);
+      const red=await preview({preset:'none',tint:[1,0,0]}),blue=await preview({preset:'none',tint:[0,0,1]});
+      assert.ok(red.center[0]>red.center[2]+30&&blue.center[2]>blue.center[0]+30,'RGBA channel order in rendered BMP');
+      assert.notEqual((await preview(aMat,'sphere')).digest,first.digest);assert.notEqual((await preview(aMat,'plane')).digest,first.digest);
+      assert.notEqual((await preview(aMat,'cube',{...camera,yaw:20})).digest,first.digest);
+      assert.notEqual((await preview(aMat,'cube',{...camera,distance:650})).digest,first.digest);
+      assert.notEqual((await preview(aMat,'cube',{...camera,panX:25})).digest,first.digest);
+      assert.notEqual((await preview(aMat,'cube',{...camera,lightYaw:60})).digest,first.digest);
+      assert.notEqual((await preview(aMat,'cube',{...camera,background:.2})).digest,first.digest);
+      await assert.rejects(bridge.request('materialThumbnail',{primitive:'cube',material:aMat,camera:{...camera,pitch:90}}),/Material view/);
+      assert.equal((await preview(aMat)).digest,first.digest,'Preview recovers after an invalid request');
+      await asset('trash',{path:imageB.path});const missing=await preview(bMat);assert.notEqual(missing.digest,second.digest);assert.notEqual(missing.digest,first.digest);
+      assert.equal(await bridge.request('materialPreviewRelease'),true);
+      assert.equal(await bridge.request('materialPreviewRelease'),true,'Release is idempotent');
+      assert.equal((await preview(aMat)).digest,first.digest,'Closing/reopening preview recreates identical pixels');
+      assert.equal(await bridge.request('materialPreviewRelease'),true);
+      assert.deepEqual(await world('get'),snapshot);assert.deepEqual(await world('export'),serialized);
+      const resumed=await bridge.request('hwndStatus');assert.equal(resumed.stats.errors,0);assert.equal(resumed.stats.debugHigh,0);assert.equal(resumed.stats.framebufferReadBytes,0);
+      diagnostic.materialPreviewQA={backend:'Vulkan',size:384,control,first,second,missing,red,blue,samples:diagnostic.materialPreviewSamples,mainViewportReadBytes:resumed.stats.framebufferReadBytes};
+      console.log('PASS native Vulkan material preview: texture pixels, tint, camera, release/reopen, World isolation and zero main viewport readback');
+      const colorGraph=value=>({version:1,nodes:[{id:'color',type:'VectorParameter',x:0,y:0,value},{id:'out',type:'Output',x:300,y:0,value:null}],links:[{from:'color',to:'out',pin:'Base Color'}]});
+      const redGraph=colorGraph([1,0,0]),blueGraph=colorGraph([0,0,1]);
+      const resource=(await asset('material',{folder:'',name:'VulkanGraphQA',graph:redGraph})).find(x=>x.path==='VulkanGraphQA.stratummaterial');assert.ok(resource&&!resource.error);
+      // A valid Unlit frame may contain only a handful of colors. Do not
+      // use the generic >60-color heuristic for this controlled solid-color
+      // test. Verify the exact projected cube and two unchanged controls.
+      const {graphProbeRegions,measureGraphProbe,matchesGraphProbe}=require('./hwnd-graph-qa.cjs');
+      let graphCamera=await requestCamera('native graph scene',{mode:'unlit',projection:'top',selection:[],focusRequest:2,previewLighting:false,shadowSize:0,sky:false,gameView:true},c=>c.projection==='top'&&JSON.stringify(c.frame)===JSON.stringify(top.frame));
+      const graphStatus=await bridge.request('hwndStatus');
+      const graphView={width:graphStatus.stats.width,height:graphStatus.stats.height,ortho:true,camera:graphCamera.frame,viewport:{fov:51,up:graphCamera.up,showGrid:false}};
+      const graphGeometry=await world('selectionOutlines',{ids:[center,a,b],view:graphView});
+      diagnostic.graphExecutionQA={preview:compiled,view:graphView,geometry:graphGeometry,attempts:[]};
+      let baselineShot,baselineMetrics,regions;
+      const waitGraph=async(label,color,afterPresented,mode='unlit')=>{
+        win.moveTop();win.focus();
+        for(let i=0;i<10;i++){
+          await delay(i===0?300:500);
+          const status=await bridge.request('hwndStatus');
+          const stats=(await bridge.request('graphShaderStats')).scene;
+          const shot=await captureViewport(win,`-graph-${label}-${i+1}`);
+          const sampleRegions=graphProbeRegions(graphGeometry,[center,a,b],graphView,shot.crop);
+          const samples=measureGraphProbe(shot,sampleRegions);
+          const attempt={label,status,stats,visual:shot,regions:sampleRegions,samples};
+          diagnostic.graphExecutionQA.attempts.push(attempt);
+          console.log(`Graph scene ${label}: RGB ${samples[0].rgb.join(',')}, target ${(100*samples[0][color]).toFixed(1)}%, colors ${shot.colorCount}, present ${status.stats.presented}, compiled ${stats.compiled}, draws ${stats.draws}, failures ${stats.failures}, ${shot.file}`);
+          assert.equal(status.stats.errors,0);assert.equal(status.stats.debugHigh,0);assert.equal(stats.failures,0);assert.equal(status.stats.framebufferReadBytes,0);
+          assert.equal(status.camera?.configuration,graphCamera.configuration,'Graph probe camera configuration changed');
+          assert.deepEqual(status.camera.frame,graphCamera.frame,'Graph probe camera moved');
+          assert.equal(status.stats.width,graphView.width);assert.equal(status.stats.height,graphView.height);
+          if(baselineShot){assert.deepEqual(shot.crop,baselineShot.crop);assert.deepEqual(shot.windowBounds,baselineShot.windowBounds);assert.equal(shot.displayId,baselineShot.displayId);assert.deepEqual(sampleRegions,regions);}
+          if(status.stats.presented>afterPresented&&status.camera.presented===status.stats.presented&&status.stats.mode===mode&&status.stats.overlayTriangles===0&&status.stats.draws>=3&&matchesGraphProbe(samples,color,baselineMetrics))return {shot,samples,stats,regions:sampleRegions,presented:status.stats.presented};
+        }
+        assert.fail(`Expected ${color} in the projected graph cube for ${label}; see per-region RGB, pipeline counters and desktop PNGs in ${output}`);
+      };
+      const baseline=await waitGraph('baseline','neutral',graphStatus.stats.presented);
+      baselineShot=baseline.shot;baselineMetrics=baseline.samples;regions=baseline.regions;
+      const sceneBeforeStats=baseline.stats;
+      await world('component',{id:center,key:'mesh',action:'update',values:{previewMaterial:'none',tint:[1,0,0,1],materialAsset:resource.id}});
+      const redResult=await waitGraph('red','red',baseline.presented),graphRedStats=redResult.stats;
+      assert.ok(graphRedStats.compiled>sceneBeforeStats.compiled&&graphRedStats.pipelineBuilds>sceneBeforeStats.pipelineBuilds&&graphRedStats.draws>sceneBeforeStats.draws,'Scene must execute generated SPIR-V');
+      const linkedScene=await world('export');await asset('updateMaterial',{id:resource.id,graph:blueGraph});
+      const blueResult=await waitGraph('blue','blue',redResult.presented),graphBlueStats=blueResult.stats;
+      assert.ok(graphBlueStats.compiled>graphRedStats.compiled&&graphBlueStats.pipelineBuilds>graphRedStats.pipelineBuilds&&graphBlueStats.draws>graphRedStats.draws,'Changed graph must execute a new pipeline');assert.equal(graphBlueStats.failures,0);assert.deepEqual(await world('export'),linkedScene,'Graph save does not edit the level');
+      await asset('updateMaterial',{id:resource.id,graph:redGraph});const restoredResult=await waitGraph('red-restored','red',blueResult.presented),graphRestoredStats=restoredResult.stats;
+      assert.equal(graphRestoredStats.compiled,graphBlueStats.compiled);assert.equal(graphRestoredStats.pipelineBuilds,graphBlueStats.pipelineBuilds);assert.ok(graphRestoredStats.hits>graphBlueStats.hits&&graphRestoredStats.draws>graphBlueStats.draws);assert.equal((await bridge.request('hwndStatus')).stats.framebufferReadBytes,0);assert.deepEqual(await world('export'),linkedScene);
+      Object.assign(diagnostic.graphExecutionQA,{baseline:baseline.samples,red:redResult.samples,blue:blueResult.samples,restored:restoredResult.samples,scene:graphRestoredStats});
+      console.log('PASS generated Vulkan SPIR-V: preview pixels, projected scene red/blue/restored, two unchanged reference cubes, linked graph save, cache reuse, no viewport readback');
+      // In Lit, a black base must show its connected emissive color. A fallback
+      // to the old descriptor would remain black/neutral instead of red/blue.
+      const {pbrGraph}=require('./pbr-preview-qa.cjs');
+      await asset('updateMaterial',{id:resource.id,graph:colorGraph([1,1,1])});
+      graphCamera=await requestCamera('PBR lit graph scene',{mode:'lit',projection:'top',selection:[],focusRequest:2,previewLighting:false,shadowSize:0,sky:false,gameView:true},c=>c.projection==='top'&&JSON.stringify(c.frame)===JSON.stringify(top.frame));
+      baselineShot=undefined;baselineMetrics=undefined;
+      const litBase=await waitGraph('pbr-lit-baseline','neutral',graphCamera.presented,'lit');
+      baselineShot=litBase.shot;baselineMetrics=litBase.samples;regions=litBase.regions;
+      const emissionGraph=color=>pbrGraph({'Metallic':0,'Specular':0,'Ambient Occlusion':0,'Emissive Color':color},[0,0,0]);
+      await asset('updateMaterial',{id:resource.id,graph:emissionGraph([1,0,0])});
+      const pbrRed=await waitGraph('pbr-red','red',litBase.presented,'lit');
+      assert.ok(pbrRed.stats.compiled>litBase.stats.compiled&&pbrRed.stats.draws>litBase.stats.draws);
+      await asset('updateMaterial',{id:resource.id,graph:emissionGraph([0,0,1])});
+      const pbrBlue=await waitGraph('pbr-blue','blue',pbrRed.presented,'lit');
+      assert.ok(pbrBlue.stats.compiled>pbrRed.stats.compiled&&pbrBlue.stats.draws>pbrRed.stats.draws);
+      await asset('updateMaterial',{id:resource.id,graph:emissionGraph([1,0,0])});
+      const pbrRestored=await waitGraph('pbr-red-restored','red',pbrBlue.presented,'lit');
+      assert.equal(pbrRestored.stats.compiled,pbrBlue.stats.compiled);assert.equal(pbrRestored.stats.pipelineBuilds,pbrBlue.stats.pipelineBuilds);assert.ok(pbrRestored.stats.hits>pbrBlue.stats.hits);
+      assert.deepEqual(await world('export'),linkedScene);
+      diagnostic.pbrSceneQA={baseline:litBase.samples,red:pbrRed.samples,blue:pbrBlue.samples,restored:pbrRestored.samples,stats:pbrRestored.stats};
+      console.log('PASS Vulkan Lit PBR emissive graph on linked scene cube, stable reference geometry, reuse and no viewport readback');
+
+    }
+    await bridge.close();
+    assert.equal(bridge.child.exitCode,0);
+    next=open();assert.equal((await next.ready).backend,'hwnd');
+    win.destroy();
+    for(let i=0;i<40&&!next.closed;++i)await delay(25);
+    assert.equal(next.child.exitCode,0,'Bridge exits when its parent is destroyed');
+    return {result:'PASS',visual,first,clipped,scaled,log,cameraQA:diagnostic.cameraQA,pipelineQA:diagnostic.pipelineQA,cameraWaits:diagnostic.cameraWaits,attempts:diagnostic.attempts,pauseSamples:diagnostic.pauseSamples,sharedWorldQA:diagnostic.sharedWorldQA,materialPreviewQA:diagnostic.materialPreviewQA,graphExecutionQA:diagnostic.graphExecutionQA,pbrPreviewQA:diagnostic.pbrPreviewQA,pbrSceneQA:diagnostic.pbrSceneQA,selectionQA:diagnostic.selectionQA};
+  } finally {
+    await bridge.close();
+    if(next)await next.close();
+    if(previewRoot)fs.rmSync(previewRoot,{recursive:true,force:true});
+    if(!win.isDestroyed())win.destroy();
+  }
+}
+
+app.on('window-all-closed',()=>{});
+app.whenReady().then(run).then(result=>{fs.writeFileSync(output,JSON.stringify(result,null,2));app.exit(0);},error=>{
+  fs.writeFileSync(output,JSON.stringify({result:'FAIL',error:error.stack,...diagnostic},null,2));
+  console.error(error.stack);app.exit(1);
+});

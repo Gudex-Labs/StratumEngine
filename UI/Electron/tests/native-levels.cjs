@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const os=require('node:os');
 const path=require('node:path');
-const {Bridge}=require('../desktop/bridge.cjs');
+const {Bridge}=require('./diagnostic-bridge.cjs');
 const {createProject}=require('../desktop/projects.cjs');
 const {LevelSession}=require('../desktop/levels.cjs');
 

@@ -27,4 +27,12 @@ typedef struct StratumWorldFunctions {
     StratumResult (STRATUM_CALL *visit)(void*,StratumWorldVisitor,void*);
 } StratumWorldFunctions;
 
+// Independent preview material query; the v1 World table and draw layout stay unchanged.
+#define STRATUM_WORLD_PREVIEW_MATERIAL_ID "stratum.world.preview_material"
+#define STRATUM_WORLD_PREVIEW_MATERIAL_VERSION 1u
+enum { STRATUM_PREVIEW_NONE=0, STRATUM_PREVIEW_CONCRETE, STRATUM_PREVIEW_BRICK,
+       STRATUM_PREVIEW_STEEL, STRATUM_PREVIEW_ASPHALT, STRATUM_PREVIEW_TILE, STRATUM_PREVIEW_COUNT };
+typedef struct StratumWorldPreviewMaterialFunctions {
+    StratumResult (STRATUM_CALL *get)(void*,uint64_t,uint32_t*);
+} StratumWorldPreviewMaterialFunctions;
 #endif

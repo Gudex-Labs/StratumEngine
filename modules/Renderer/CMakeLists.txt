@@ -8,7 +8,7 @@ if(STRATUM_BUILD_EDITOR)
     endif()
     add_library(StratumRenderer MODULE src/module.cpp src/device.cpp src/resources.cpp src/frame.cpp)
     stratum_module(StratumRenderer manifest.json)
-    target_link_libraries(StratumRenderer PRIVATE Stratum::Math StratumRendererContract StratumWindowContract)
+    target_link_libraries(StratumRenderer PRIVATE Stratum::Math StratumRendererContract StratumWindowContract StratumMaterialContract)
     target_include_directories(StratumRenderer SYSTEM PRIVATE "${registry}")
     add_custom_target(StratumRendererAssets
         COMMAND "${CMAKE_COMMAND}" -E copy_directory

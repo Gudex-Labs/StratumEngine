@@ -5,8 +5,8 @@ $root = Split-Path -Parent $PSScriptRoot
 $lock = Get-Content -Raw -LiteralPath (Join-Path $root 'cmake/dependencies.lock.json') | ConvertFrom-Json
 $cache = Join-Path $root '.deps/cache'
 [IO.Directory]::CreateDirectory($cache) | Out-Null
-$packages = @($lock.json)
-if (-not $Headless) { $packages += $lock.sdl }
+$packages = @($lock.json, $lock.materialx)
+if (-not $Headless) { $packages += @($lock.sdl, $lock.directxtex) }
 
 foreach ($package in $packages) {
     $destination = Join-Path $cache $package.filename
@@ -18,8 +18,9 @@ foreach ($package in $packages) {
     }
     $temporary = $destination + '.' + [Guid]::NewGuid().ToString('N') + '.pending'
     try {
+        $timeout = if ($package -eq $lock.materialx) { '1800' } else { '180' }
         $download = @('--fail', '--location', '--show-error', '--silent', '--connect-timeout', '15',
-            '--max-time', '180', '--proto', '=https', '--proto-redir', '=https', '--output',
+            '--max-time', $timeout, '--proto', '=https', '--proto-redir', '=https', '--output',
             $temporary, $package.url)
         & curl.exe @download
         if ($LASTEXITCODE -ne 0) { throw "Download failed for $($package.filename), exit $LASTEXITCODE" }

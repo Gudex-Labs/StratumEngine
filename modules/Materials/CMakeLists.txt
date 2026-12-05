@@ -1,0 +1,6 @@
+add_library(StratumMaterialX STATIC src/materialx.cpp)
+stratum_target(StratumMaterialX)
+target_include_directories(StratumMaterialX PRIVATE include)
+target_link_libraries(StratumMaterialX PRIVATE StratumJson MaterialXFormat MaterialXGenGlsl)
+target_link_libraries(StratumMaterialContract INTERFACE StratumMaterialX)
+add_library(Stratum::Materials ALIAS StratumMaterialContract)

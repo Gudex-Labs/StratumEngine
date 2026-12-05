@@ -45,3 +45,5 @@ if(STRATUM_BUILD_EDITOR)
 endif()
 add_subdirectory(world)
 add_subdirectory(brush)
+
+add_subdirectory(materials)

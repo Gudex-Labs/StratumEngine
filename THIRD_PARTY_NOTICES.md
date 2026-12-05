@@ -8,4 +8,8 @@
 - Khronos OpenGL Registry `glcorearb.h`. Copyright 2013–2026 The Khronos Group Inc. [MIT](third_party/licenses/Khronos-GL.txt).
 - Khronos EGL Registry `khrplatform.h`. Copyright (c) 2008–2018 The Khronos Group Inc. [Khronos permissive notice](third_party/licenses/Khronos-Platform.txt).
 
-SDL and JSON are pinned in [dependencies.lock.json](cmake/dependencies.lock.json). [Khronos pins and hashes](third_party/khronos/README.md) are verified by the Renderer build. SDL build options are set in [Dependencies.cmake](cmake/Dependencies.cmake). Upstream files retain their original bytes.
+- MaterialX v1.39.4. Copyright Contributors to the MaterialX Project. [Apache-2.0](third_party/licenses/MaterialX.txt), [upstream third-party notices](third_party/licenses/MaterialX-THIRD-PARTY.md). The selected native modules include MaterialX's vendored pugixml 1.9, copyright (c) 2006–2018 Arseny Kapoulkine. [MIT and upstream modifications](third_party/licenses/MaterialX-pugixml.txt).
+
+- DirectXTex may2026. Copyright (c) Microsoft Corporation. [MIT](third_party/licenses/DirectXTex.txt). CPU image processing in the editor.
+
+SDL, JSON, MaterialX and DirectXTex are pinned in [dependencies.lock.json](cmake/dependencies.lock.json). [Khronos pins and hashes](third_party/khronos/README.md) are verified by the Renderer build. Build options are set in [Dependencies.cmake](cmake/Dependencies.cmake). Upstream files retain their original bytes.

@@ -1,0 +1,10 @@
+{
+  "format": "StratumProject",
+  "schemaVersion": 1,
+  "engineVersion": "0.1.0",
+  "id": "867bdabb-4aad-47f7-a28e-8689fa767d15",
+  "name": "ViewportValidation",
+  "description": "Editable native Brush/CSG and ECS regression scene. Use a disposable copy.",
+  "createdAt": "2026-12-03T10:00:00.000Z",
+  "updatedAt": "2026-12-03T10:00:00.000Z"
+}

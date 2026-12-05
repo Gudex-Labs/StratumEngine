@@ -1,5 +1,5 @@
 'use strict';
-const {Bridge}=require('../desktop/bridge.cjs');
+const {Bridge}=require('./diagnostic-bridge.cjs');
 const assert=require('node:assert/strict');
 const {createHash,randomUUID}=require('node:crypto');
 const path=require('node:path');

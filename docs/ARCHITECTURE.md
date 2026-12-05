@@ -54,6 +54,6 @@ Core разбирает JSON, проверяет схему, имена и вх�
 
 ## Electron Editor и игровые уровни
 
-Electron поддерживает проектный lifecycle, workspace и UI. Изолированный preload передаёт ограниченные команды через main process в `StratumEditorBridge`. Bridge работает на нативном потоке и переводит команды в существующие C ABI сервисов. PlatformSDL владеет OpenGL-контекстом. Кадры viewport проходят через FBO, CPU readback и бинарный транспорт в Electron.
+Electron поддерживает жизненный цикл проекта, workspace и панели. Изолированный preload передаёт команды и получает метаданные через main process и `StratumEditorBridge`. PlatformSDL владеет OpenGL-контекстом OpenGL 4.5 Core. Нативный цикл отображает сцену и редакторские оверлеи в дочернем Win32 HWND. [Устройство вывода и результаты проверок](PRESENTATION_BACKENDS.md)
 
 World владеет сущностями, компонентами, иерархией и историей. Brush — самостоятельная библиотека геометрии на Stratum Math. World хранит редактируемые исходники, вычисляет CSG и публикует результат через `stratum.world.brush` v1. RenderDemo адаптирует мир к ресурсам Renderer. Assets владеет проектным реестром и ограничивает файловые операции корнем Content. Stage 05 project manifests используют существующую схему, игровой уровень хранится отдельно как `.stratumscene`. [Интеграционная проверка](STAGES_06_10_QA.md)

@@ -4,7 +4,7 @@ const path = require('node:path');
 const {randomUUID} = require('node:crypto');
 const {projectName,readProject} = require('./projects.cjs');
 const EXT='.stratumscene', LIMIT=1700000;
-const editable=new Set(['metadata','get','create','duplicate','destroy','rename','active','transform','parent','component','clear','batch','undo','redo','pick','gizmo','gizmoBegin','gizmoUpdate','gizmoCancel','gizmoCommit','brushEdit','brushInfo','brushPick','brushOutline','grid']);
+const editable=new Set(['metadata','get','create','duplicate','destroy','rename','active','transform','parent','component','clear','batch','undo','redo','pick','gizmo','gizmoBegin','gizmoUpdate','gizmoCancel','gizmoCommit','brushEdit','brushSurface','brushInfo','brushPick','brushOutline','grid']);
 const key=p=>process.platform==='win32'?p.toLowerCase():p;
 
 function maps(project) {

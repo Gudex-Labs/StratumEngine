@@ -145,7 +145,8 @@ Solid transformed(const Solid& solid,const math::Mat4& m) {
         const DVec3 x{m(0,0),m(1,0),m(2,0)},y{m(0,1),m(1,1),m(2,1)},z{m(0,2),m(1,2),m(2,2)},t{m(0,3),m(1,3),m(2,3)};
         for(auto& v:vertices)v=t+x*v.x+y*v.y+z*v.z;
         if(mirrored)std::ranges::reverse(vertices);
-        output.push_back(make_face(std::move(vertices)));
+        auto face=make_face(std::move(vertices));face.owner=p.owner;face.sourceFace=p.sourceFace;
+        output.push_back(std::move(face));
     }
     return output;
 }

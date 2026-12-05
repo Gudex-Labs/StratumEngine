@@ -1,31 +1,21 @@
-#include "device.hpp"
+#include "graphics_backend.hpp"
 #include <stratum/viewport_texture.h>
 #include <stratum/core/module_sdk.hpp>
 
 namespace {
 using stratum::render::Device;
-template<auto Method> struct Call;
-template<class... Args,StratumResult(Device::*Method)(Args...)>
-struct Call<Method> {
-    static StratumResult STRATUM_CALL run(void* ptr,Args... args) noexcept {
-        auto& self=*static_cast<Device*>(ptr);
-        if(!self.ready()) return STRATUM_WRONG_STATE;
-        return stratum::sdk::guard(self.host(),[&]() -> StratumResult {
-            try { return (self.*Method)(args...); }
-            catch(const std::invalid_argument& e) {
-                stratum::sdk::log(self.host(),STRATUM_ERROR,e.what());
-                return STRATUM_INVALID;
-            }
-        });
-    }
-};
+template<auto Method> using Call=stratum::render::GraphicsCall<Method>;
 constexpr StratumRendererFunctions renderer{
     Call<&Device::buffer>::run,Call<&Device::update>::run,Call<&Device::mesh>::run,Call<&Device::texture>::run,
     Call<&Device::program>::run,Call<&Device::target>::run,Call<&Device::resize>::run,Call<&Device::destroy>::run,
     Call<&Device::begin>::run,Call<&Device::draw>::run,Call<&Device::end>::run,Call<&Device::read>::run,
     Call<&Device::info>::run,Call<&Device::stats>::run,Call<&Device::gpu_time>::run};
 
+constexpr StratumGraphProgramFunctions graphPrograms{Call<&Device::graph_batch>::run,Call<&Device::graph_program>::run,Call<&Device::graph_stats>::run};
 constexpr StratumViewportTextureFunctions viewport{Call<&Device::viewport_texture>::run};
+constexpr StratumEditorGridFunctions grid{Call<&Device::editor_grid>::run};
+constexpr StratumRenderPipelineFunctions pipeline{Call<&Device::pipeline_configure>::run,Call<&Device::pipeline_info>::run};
+constexpr StratumEditorLightingFunctions lighting{Call<&Device::lighting_configure>::run,Call<&Device::lighting_prepare>::run,Call<&Device::lighting_info>::run};
 
 std::string_view fault(char (&buf)[32]) noexcept {
     const auto count=GetEnvironmentVariableA("STRATUM_RENDER_QA_FAULT",buf,sizeof(buf));
@@ -56,7 +46,22 @@ StratumResult init(void* ptr) noexcept {
         const auto result=host->register_service(host->context,STRATUM_RENDERER_ID,&service,&token);
         if(result!=STRATUM_OK) return result;
         const StratumService ui{sizeof(ui),1,&viewport,&self,sizeof(viewport)};
-        return host->register_service(host->context,STRATUM_VIEWPORT_TEXTURE_ID,&ui,&token);
+        const auto uiResult=host->register_service(host->context,STRATUM_VIEWPORT_TEXTURE_ID,&ui,&token);
+        if(uiResult!=STRATUM_OK)return uiResult;
+        const StratumService gridService{sizeof(gridService),STRATUM_EDITOR_GRID_VERSION,&grid,&self,sizeof(grid)};
+        const auto gr=host->register_service(host->context,STRATUM_EDITOR_GRID_ID,&gridService,&token);
+        if(gr!=STRATUM_OK)return gr;
+        const StratumService pipelineService{sizeof(pipelineService),STRATUM_RENDER_PIPELINE_VERSION,&pipeline,&self,sizeof(pipeline)};
+        const auto pr=host->register_service(host->context,STRATUM_RENDER_PIPELINE_ID,&pipelineService,&token);
+        if(pr!=STRATUM_OK)return pr;
+        const StratumService lightingService{sizeof(lightingService),STRATUM_EDITOR_LIGHTING_VERSION,&lighting,&self,sizeof(lighting)};
+        const auto lr=host->register_service(host->context,STRATUM_EDITOR_LIGHTING_ID,&lightingService,&token);
+        if(lr!=STRATUM_OK)return lr;
+        const StratumService graphicsService{sizeof(graphicsService),STRATUM_GRAPHICS_VERSION,&stratum::render::graphics_functions,&self,sizeof(StratumGraphicsFunctions)};
+        const auto graphicsResult=host->register_service(host->context,STRATUM_GRAPHICS_ID,&graphicsService,&token);
+        if(graphicsResult!=STRATUM_OK)return graphicsResult;
+        const StratumService graphService{sizeof(graphService),1,&graphPrograms,&self,sizeof(graphPrograms)};
+        return host->register_service(host->context,STRATUM_GRAPH_PROGRAM_ID,&graphService,&token);
     });
 }
 StratumResult start(void* ptr) noexcept {

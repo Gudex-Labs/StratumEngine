@@ -67,23 +67,25 @@ StratumResult Device::texture(const StratumTextureDesc* d,StratumRenderHandle* o
     if(active_) return STRATUM_WRONG_STATE;
     if(!d || !out || !ValidTexture(*d,info_.max_texture)) return STRATUM_INVALID;
     Texture t{Name(gl_,GL_TEXTURE)};
+    const bool hdr=d->format==STRATUM_RGBA16F;
+    const uint32_t pixelSize=hdr?8:4;
     uint32_t w=d->width,h=d->height;
     int levels=1;
-    t.bytes=uint64_t{w}*h*4;
+    t.bytes=uint64_t{w}*h*pixelSize;
     while(d->mipmaps && (w>1 || h>1)){
         w=std::max(1u,w/2); h=std::max(1u,h/2);
-        t.bytes+=uint64_t{w}*h*4; ++levels;
+        t.bytes+=uint64_t{w}*h*pixelSize; ++levels;
     }
-    if(t.bytes>maxStorage) return STRATUM_INVALID;
+    if(t.bytes>maxStorage+maxStorage/2) return STRATUM_INVALID;
     gl_.CreateTextures(GL_TEXTURE_2D,1,&t.name.id);
     if(!t.name.id) return STRATUM_FAILED;
-    gl_.TextureStorage2D(t.name.id,levels,d->format==STRATUM_SRGBA8?GL_SRGB8_ALPHA8:GL_RGBA8,
+    gl_.TextureStorage2D(t.name.id,levels,hdr?GL_RGBA16F:(d->format==STRATUM_SRGBA8?GL_SRGB8_ALPHA8:GL_RGBA8),
                           static_cast<GLsizei>(d->width),static_cast<GLsizei>(d->height));
     GLint align{},row{};
     gl_.GetIntegerv(GL_UNPACK_ALIGNMENT,&align);gl_.GetIntegerv(GL_UNPACK_ROW_LENGTH,&row);
-    gl_.PixelStorei(GL_UNPACK_ALIGNMENT,1);gl_.PixelStorei(GL_UNPACK_ROW_LENGTH,static_cast<GLint>(d->stride/4));
+    gl_.PixelStorei(GL_UNPACK_ALIGNMENT,1);gl_.PixelStorei(GL_UNPACK_ROW_LENGTH,static_cast<GLint>(d->stride/pixelSize));
     gl_.TextureSubImage2D(t.name.id,0,0,0,static_cast<GLsizei>(d->width),static_cast<GLsizei>(d->height),
-                          GL_RGBA,GL_UNSIGNED_BYTE,d->rgba);
+                          GL_RGBA,hdr?GL_HALF_FLOAT:GL_UNSIGNED_BYTE,d->rgba);
     gl_.PixelStorei(GL_UNPACK_ALIGNMENT,align);gl_.PixelStorei(GL_UNPACK_ROW_LENGTH,row);
     if(levels>1) gl_.GenerateTextureMipmap(t.name.id);
     const auto min=levels>1?(d->linear_filter?GL_LINEAR_MIPMAP_LINEAR:GL_NEAREST_MIPMAP_NEAREST):
@@ -106,27 +108,55 @@ StratumResult Device::program(const char* vs,const char* fs,StratumRenderHandle*
     return STRATUM_OK;
 }
 std::optional<Target> Device::make_target(uint32_t w,uint32_t h) {
-    Target t{Name(gl_,GL_FRAMEBUFFER),Name(gl_,GL_TEXTURE),Name(gl_,GL_RENDERBUFFER),w,h};
-    gl_.CreateFramebuffers(1,&t.frame.id);gl_.CreateTextures(GL_TEXTURE_2D,1,&t.color.id);
+    Target t{Name(gl_,GL_FRAMEBUFFER),Name(gl_,GL_TEXTURE),Name(gl_,GL_RENDERBUFFER),
+             Name(gl_,GL_FRAMEBUFFER),Name(gl_,GL_TEXTURE),w,h};
+    gl_.CreateFramebuffers(1,&t.frame.id);gl_.CreateTextures(GL_TEXTURE_2D,1,&t.hdr.id);
+    gl_.CreateFramebuffers(1,&t.ldr_frame.id);gl_.CreateTextures(GL_TEXTURE_2D,1,&t.color.id);
     gl_.CreateRenderbuffers(1,&t.depth.id);
-    if(!t.frame.id||!t.color.id||!t.depth.id) return std::nullopt;
+    if(!t.frame.id||!t.hdr.id||!t.ldr_frame.id||!t.color.id||!t.depth.id) return std::nullopt;
+    gl_.TextureStorage2D(t.hdr.id,1,GL_RGBA16F,static_cast<GLsizei>(w),static_cast<GLsizei>(h));
+    gl_.TextureParameteri(t.hdr.id,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+    gl_.TextureParameteri(t.hdr.id,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    gl_.TextureParameteri(t.hdr.id,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+    gl_.TextureParameteri(t.hdr.id,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
     gl_.TextureStorage2D(t.color.id,1,GL_SRGB8_ALPHA8,static_cast<GLsizei>(w),static_cast<GLsizei>(h));
     gl_.TextureParameteri(t.color.id,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
     gl_.TextureParameteri(t.color.id,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
     gl_.TextureParameteri(t.color.id,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
     gl_.TextureParameteri(t.color.id,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
     gl_.NamedRenderbufferStorage(t.depth.id,GL_DEPTH24_STENCIL8,static_cast<GLsizei>(w),static_cast<GLsizei>(h));
-    gl_.NamedFramebufferTexture(t.frame.id,GL_COLOR_ATTACHMENT0,t.color.id,0);
+    gl_.NamedFramebufferTexture(t.frame.id,GL_COLOR_ATTACHMENT0,t.hdr.id,0);
+    gl_.NamedFramebufferTexture(t.ldr_frame.id,GL_COLOR_ATTACHMENT0,t.color.id,0);
     gl_.NamedFramebufferRenderbuffer(t.frame.id,GL_DEPTH_STENCIL_ATTACHMENT,GL_RENDERBUFFER,t.depth.id);
-    label(t.frame,"Stratum offscreen target");label(t.color,"Stratum offscreen sRGB");
+    label(t.frame,"Stratum linear HDR target");label(t.hdr,"Stratum RGBA16F scene color");
+    label(t.ldr_frame,"Stratum LDR resolve target");label(t.color,"Stratum offscreen sRGB");
     label(t.depth,"Stratum offscreen depth stencil");
-    const bool complete=gl_.CheckNamedFramebufferStatus(t.frame.id,GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
+    const bool complete=gl_.CheckNamedFramebufferStatus(t.frame.id,GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE &&
+        gl_.CheckNamedFramebufferStatus(t.ldr_frame.id,GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
     if(!check("Build offscreen FBO")||!complete) return std::nullopt;
+    return t;
+}
+uint32_t Device::choose_samples(const Target& t,uint32_t aa) const noexcept {
+    // 16 B/pixel base (HDR, depth/stencil, LDR) + 12 B per multisample.
+    for(uint32_t n:{4u,2u}) if(aa>=n && (n==4?samples4_:samples2_) &&
+        ValidExtent(t.width,t.height,info_.max_texture,16+12*n))return n;
+    return 1;
+}
+std::optional<MultisampleTarget> Device::make_multisample(uint32_t w,uint32_t h,uint32_t n) {
+    MultisampleTarget t{Name(gl_,GL_FRAMEBUFFER),Name(gl_,GL_RENDERBUFFER),Name(gl_,GL_RENDERBUFFER),n};
+    gl_.CreateFramebuffers(1,&t.frame.id);gl_.CreateRenderbuffers(1,&t.color.id);gl_.CreateRenderbuffers(1,&t.depth.id);
+    if(!t.frame.id||!t.color.id||!t.depth.id)return std::nullopt;
+    gl_.NamedRenderbufferStorageMultisample(t.color.id,n,GL_RGBA16F,w,h);
+    gl_.NamedRenderbufferStorageMultisample(t.depth.id,n,GL_DEPTH24_STENCIL8,w,h);
+    gl_.NamedFramebufferRenderbuffer(t.frame.id,GL_COLOR_ATTACHMENT0,GL_RENDERBUFFER,t.color.id);
+    gl_.NamedFramebufferRenderbuffer(t.frame.id,GL_DEPTH_STENCIL_ATTACHMENT,GL_RENDERBUFFER,t.depth.id);
+    const bool complete=gl_.CheckNamedFramebufferStatus(t.frame.id,GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
+    if(!check("Build multisample FBO")||!complete)return std::nullopt;
     return t;
 }
 StratumResult Device::target(uint32_t w,uint32_t h,StratumRenderHandle* out) {
     if(active_) return STRATUM_WRONG_STATE;
-    if(!out || !ValidExtent(w,h,info_.max_texture,8)) return STRATUM_INVALID;
+    if(!out || !ValidExtent(w,h,info_.max_texture,16)) return STRATUM_INVALID;
     auto candidate=make_target(w,h);
     if(!candidate) return STRATUM_FAILED;
     *out=targets_.insert(std::move(*candidate));
@@ -136,7 +166,7 @@ StratumResult Device::resize(StratumRenderHandle h,uint32_t width,uint32_t heigh
     if(active_) return STRATUM_WRONG_STATE;
     auto* t=targets_.get(h);
     if(!t) return STRATUM_NOT_FOUND;
-    if(!ValidExtent(width,height,info_.max_texture,8)) return STRATUM_INVALID;
+    if(!ValidExtent(width,height,info_.max_texture,16)) return STRATUM_INVALID;
     if(t->width==width && t->height==height) return STRATUM_OK;
     auto candidate=make_target(width,height);
     if(!candidate) return STRATUM_FAILED;
@@ -164,7 +194,7 @@ StratumResult Device::destroy(StratumRenderHandle h) {
         }
         break;
     case STRATUM_TEXTURE: if(textures_.erase(h)) return STRATUM_OK; break;
-    case STRATUM_PROGRAM: if(programs_.erase(h)) return STRATUM_OK; break;
+    case STRATUM_PROGRAM: if(graph_cache_.owns(h))return STRATUM_BUSY; if(programs_.erase(h)) return STRATUM_OK; break;
     case STRATUM_TARGET: if(targets_.erase(h)) return STRATUM_OK; break;
     }
     return STRATUM_NOT_FOUND;

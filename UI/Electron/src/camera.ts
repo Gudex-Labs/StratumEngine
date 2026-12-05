@@ -57,12 +57,13 @@ export function axialFly(c:Camera,keys:ReadonlySet<string>,dt:number,speed=1):Ca
  const b=basis(c),x=Number(keys.has('KeyD'))-Number(keys.has('KeyA')),y=Number(keys.has('KeyW'))-Number(keys.has('KeyS'));
  const len=Math.hypot(x,y);return len?move(c,mul(add(mul(b.right,x),mul(b.up,y)),Math.min(.1,Math.max(0,dt))*300*speed*(keys.has('ShiftLeft')||keys.has('ShiftRight')?3.333333333:1)/len)):c;
 }
-export type ViewportSettings={fov:number;speed:number;quality:number;showGrid:boolean;cap:number};
-export const DEFAULT_VIEWPORT:ViewportSettings={fov:51,speed:1,quality:1,showGrid:true,cap:24};
+export type AntiAliasing='off'|'fxaa'|'msaa2'|'msaa4';
+export type ViewportSettings={fov:number;speed:number;quality:number;showGrid:boolean;cap:number;aa:AntiAliasing;exposure:number;previewLighting:boolean;shadowSize:number;sky:boolean};
+export const DEFAULT_VIEWPORT:ViewportSettings={fov:51,speed:1,quality:1,showGrid:true,cap:24,aa:"fxaa",exposure:0,previewLighting:true,shadowSize:1024,sky:true};
 export function normalizeViewport(raw:unknown):ViewportSettings{
  const r=raw&&typeof raw==='object'?raw as Partial<ViewportSettings>:{};
  const allowed=(value:unknown,values:number[],fallback:number)=>typeof value==='number'&&values.includes(value)?value:fallback;
- return {fov:typeof r.fov==='number'&&Number.isFinite(r.fov)?clamp(r.fov,25,100):51,speed:allowed(r.speed,[.25,.5,1,2,4],1),quality:allowed(r.quality,[.5,.75,1],1),showGrid:typeof r.showGrid==='boolean'?r.showGrid:true,cap:allowed(r.cap,[15,24,30,60],24)};
+ return {fov:typeof r.fov==='number'&&Number.isFinite(r.fov)?clamp(r.fov,25,100):51,speed:allowed(r.speed,[.25,.5,1,2,4],1),quality:allowed(r.quality,[.5,.75,1],1),showGrid:typeof r.showGrid==='boolean'?r.showGrid:true,cap:allowed(r.cap,[0,15,24,30,60],24),aa:r.aa&&["off","fxaa","msaa2","msaa4"].includes(r.aa)?r.aa:"fxaa",exposure:typeof r.exposure==="number"&&Number.isFinite(r.exposure)?clamp(r.exposure,-4,4):0,previewLighting:typeof r.previewLighting==="boolean"?r.previewLighting:true,shadowSize:allowed(r.shadowSize,[0,1024,2048],1024),sky:typeof r.sky==="boolean"?r.sky:true};
 }
 export function loadViewport():ViewportSettings{try{return normalizeViewport(JSON.parse(localStorage.getItem('stratum.viewport.p6')||'null'))}catch{return {...DEFAULT_VIEWPORT}}}
 export function saveViewport(s:ViewportSettings){try{localStorage.setItem('stratum.viewport.p6',JSON.stringify(normalizeViewport(s)))}catch{}}

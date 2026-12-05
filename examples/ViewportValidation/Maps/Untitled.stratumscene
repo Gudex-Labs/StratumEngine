@@ -1,0 +1,1517 @@
+{
+  "format": "StratumScene",
+  "version": 1,
+  "id": "bbce9028-8be8-4ff4-9df7-2aa7df403a15",
+  "name": "ViewportValidation",
+  "nextEntity": 41,
+  "entities": [
+    {
+      "id": 1,
+      "name": "Foundation",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          0,
+          0,
+          -10
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "components": {
+        "brush": {
+          "primitive": "box",
+          "size": [
+            680,
+            480,
+            20
+          ],
+          "segments": 12,
+          "operation": "add",
+          "group": "Architecture",
+          "order": 0,
+          "edits": []
+        }
+      }
+    },
+    {
+      "id": 2,
+      "name": "Rear exterior wall",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          331,
+          0,
+          100
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "components": {
+        "brush": {
+          "primitive": "box",
+          "size": [
+            18,
+            480,
+            204
+          ],
+          "segments": 12,
+          "operation": "add",
+          "group": "Architecture",
+          "order": 0,
+          "edits": []
+        }
+      }
+    },
+    {
+      "id": 3,
+      "name": "Left exterior wall",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          0,
+          231,
+          100
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "components": {
+        "brush": {
+          "primitive": "box",
+          "size": [
+            680,
+            18,
+            204
+          ],
+          "segments": 12,
+          "operation": "add",
+          "group": "Architecture",
+          "order": 0,
+          "edits": []
+        }
+      }
+    },
+    {
+      "id": 4,
+      "name": "Right exterior wall",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          0,
+          -231,
+          69
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "components": {
+        "brush": {
+          "primitive": "box",
+          "size": [
+            680,
+            18,
+            142
+          ],
+          "segments": 12,
+          "operation": "add",
+          "group": "Architecture",
+          "order": 0,
+          "edits": []
+        }
+      }
+    },
+    {
+      "id": 5,
+      "name": "Front cutaway wall",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          -331,
+          0,
+          24
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "components": {
+        "brush": {
+          "primitive": "box",
+          "size": [
+            18,
+            480,
+            52
+          ],
+          "segments": 12,
+          "operation": "add",
+          "group": "Architecture",
+          "order": 0,
+          "edits": []
+        }
+      }
+    },
+    {
+      "id": 6,
+      "name": "Room partition",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          0,
+          0,
+          100
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "components": {
+        "brush": {
+          "primitive": "box",
+          "size": [
+            668,
+            20,
+            204
+          ],
+          "segments": 12,
+          "operation": "add",
+          "group": "Architecture",
+          "order": 0,
+          "edits": []
+        }
+      }
+    },
+    {
+      "id": 7,
+      "name": "Doorway between rooms",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          -90,
+          0,
+          66
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "components": {
+        "brush": {
+          "primitive": "box",
+          "size": [
+            86,
+            34,
+            136
+          ],
+          "segments": 12,
+          "operation": "subtract",
+          "group": "Architecture",
+          "order": 0,
+          "edits": []
+        }
+      }
+    },
+    {
+      "id": 8,
+      "name": "Doorway by the stairs",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          172,
+          0,
+          66
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "components": {
+        "brush": {
+          "primitive": "box",
+          "size": [
+            79,
+            34,
+            136
+          ],
+          "segments": 12,
+          "operation": "subtract",
+          "group": "Architecture",
+          "order": 0,
+          "edits": []
+        }
+      }
+    },
+    {
+      "id": 9,
+      "name": "Rear window",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          331,
+          126,
+          121
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "components": {
+        "brush": {
+          "primitive": "box",
+          "size": [
+            31,
+            103,
+            57
+          ],
+          "segments": 12,
+          "operation": "subtract",
+          "group": "Architecture",
+          "order": 0,
+          "edits": []
+        }
+      }
+    },
+    {
+      "id": 10,
+      "name": "Side window",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          157,
+          231,
+          124
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "components": {
+        "brush": {
+          "primitive": "box",
+          "size": [
+            111,
+            32,
+            66
+          ],
+          "segments": 12,
+          "operation": "subtract",
+          "group": "Architecture",
+          "order": 0,
+          "edits": []
+        }
+      }
+    },
+    {
+      "id": 11,
+      "name": "Corridor north wall",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          151,
+          102,
+          65
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "components": {
+        "brush": {
+          "primitive": "box",
+          "size": [
+            318,
+            14,
+            134
+          ],
+          "segments": 12,
+          "operation": "add",
+          "group": "Architecture",
+          "order": 0,
+          "edits": []
+        }
+      }
+    },
+    {
+      "id": 12,
+      "name": "Corridor opening",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          35,
+          102,
+          50
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "components": {
+        "brush": {
+          "primitive": "box",
+          "size": [
+            68,
+            28,
+            104
+          ],
+          "segments": 12,
+          "operation": "subtract",
+          "group": "Architecture",
+          "order": 0,
+          "edits": []
+        }
+      }
+    },
+    {
+      "id": 13,
+      "name": "Stair flight",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          195,
+          -122,
+          48
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "components": {
+        "brush": {
+          "primitive": "staircase",
+          "size": [
+            165,
+            77,
+            100
+          ],
+          "segments": 7,
+          "operation": "add",
+          "group": "Stair",
+          "order": 0,
+          "edits": []
+        }
+      }
+    },
+    {
+      "id": 14,
+      "name": "Union base",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          -226,
+          124,
+          23
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "components": {
+        "brush": {
+          "primitive": "box",
+          "size": [
+            80,
+            49,
+            45
+          ],
+          "segments": 12,
+          "operation": "add",
+          "group": "Union example",
+          "order": 0,
+          "edits": []
+        }
+      }
+    },
+    {
+      "id": 15,
+      "name": "Union crosspiece",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          -220,
+          127,
+          23
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "components": {
+        "brush": {
+          "primitive": "box",
+          "size": [
+            48,
+            77,
+            45
+          ],
+          "segments": 12,
+          "operation": "add",
+          "group": "Union example",
+          "order": 0,
+          "edits": []
+        }
+      }
+    },
+    {
+      "id": 16,
+      "name": "Intersection volume",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          -207,
+          -118,
+          38
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "components": {
+        "brush": {
+          "primitive": "box",
+          "size": [
+            88,
+            72,
+            68
+          ],
+          "segments": 12,
+          "operation": "add",
+          "group": "Intersection example",
+          "order": 0,
+          "edits": []
+        }
+      }
+    },
+    {
+      "id": 17,
+      "name": "Intersection sphere",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          -186,
+          -117,
+          42
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "components": {
+        "brush": {
+          "primitive": "sphere",
+          "size": [
+            105,
+            105,
+            105
+          ],
+          "segments": 12,
+          "operation": "intersect",
+          "group": "Intersection example",
+          "order": 0,
+          "edits": []
+        }
+      }
+    },
+    {
+      "id": 18,
+      "name": "Cylinder plinth",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          230,
+          163,
+          18
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "components": {
+        "brush": {
+          "primitive": "cylinder",
+          "size": [
+            65,
+            65,
+            36
+          ],
+          "segments": 12,
+          "operation": "add",
+          "group": "Primitives",
+          "order": 0,
+          "edits": []
+        }
+      }
+    },
+    {
+      "id": 19,
+      "name": "Cone",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          230,
+          163,
+          53
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "components": {
+        "brush": {
+          "primitive": "cone",
+          "size": [
+            55,
+            55,
+            72
+          ],
+          "segments": 12,
+          "operation": "add",
+          "group": "Primitives",
+          "order": 0,
+          "edits": []
+        }
+      }
+    },
+    {
+      "id": 20,
+      "name": "Wedge",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          -11,
+          -144,
+          22
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "components": {
+        "brush": {
+          "primitive": "wedge",
+          "size": [
+            70,
+            59,
+            45
+          ],
+          "segments": 12,
+          "operation": "add",
+          "group": "Primitives",
+          "order": 0,
+          "edits": []
+        }
+      }
+    },
+    {
+      "id": 21,
+      "name": "QA metric pad",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          -555,
+          0,
+          -5
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          4,
+          4,
+          0.1
+        ]
+      },
+      "components": {
+        "mesh": {
+          "primitive": "cube",
+          "asset": "",
+          "previewMaterial": "concrete",
+          "tint": [
+            0.7,
+            0.72,
+            0.75,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "id": 22,
+      "name": "QA meter X -2",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          -755,
+          0,
+          1
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          0.012,
+          4,
+          0.012
+        ]
+      },
+      "components": {
+        "mesh": {
+          "primitive": "cube",
+          "asset": "",
+          "previewMaterial": "none",
+          "tint": [
+            0.2,
+            0.22,
+            0.24,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "id": 23,
+      "name": "QA meter Y -2",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          -555,
+          -200,
+          1
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          4,
+          0.012,
+          0.012
+        ]
+      },
+      "components": {
+        "mesh": {
+          "primitive": "cube",
+          "asset": "",
+          "previewMaterial": "none",
+          "tint": [
+            0.2,
+            0.22,
+            0.24,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "id": 24,
+      "name": "QA meter X -1",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          -655,
+          0,
+          1
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          0.012,
+          4,
+          0.012
+        ]
+      },
+      "components": {
+        "mesh": {
+          "primitive": "cube",
+          "asset": "",
+          "previewMaterial": "none",
+          "tint": [
+            0.2,
+            0.22,
+            0.24,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "id": 25,
+      "name": "QA meter Y -1",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          -555,
+          -100,
+          1
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          4,
+          0.012,
+          0.012
+        ]
+      },
+      "components": {
+        "mesh": {
+          "primitive": "cube",
+          "asset": "",
+          "previewMaterial": "none",
+          "tint": [
+            0.2,
+            0.22,
+            0.24,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "id": 26,
+      "name": "QA meter X 0",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          -555,
+          0,
+          1
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          0.012,
+          4,
+          0.012
+        ]
+      },
+      "components": {
+        "mesh": {
+          "primitive": "cube",
+          "asset": "",
+          "previewMaterial": "none",
+          "tint": [
+            0.2,
+            0.22,
+            0.24,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "id": 27,
+      "name": "QA meter Y 0",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          -555,
+          0,
+          1
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          4,
+          0.012,
+          0.012
+        ]
+      },
+      "components": {
+        "mesh": {
+          "primitive": "cube",
+          "asset": "",
+          "previewMaterial": "none",
+          "tint": [
+            0.2,
+            0.22,
+            0.24,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "id": 28,
+      "name": "QA meter X 1",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          -455,
+          0,
+          1
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          0.012,
+          4,
+          0.012
+        ]
+      },
+      "components": {
+        "mesh": {
+          "primitive": "cube",
+          "asset": "",
+          "previewMaterial": "none",
+          "tint": [
+            0.2,
+            0.22,
+            0.24,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "id": 29,
+      "name": "QA meter Y 1",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          -555,
+          100,
+          1
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          4,
+          0.012,
+          0.012
+        ]
+      },
+      "components": {
+        "mesh": {
+          "primitive": "cube",
+          "asset": "",
+          "previewMaterial": "none",
+          "tint": [
+            0.2,
+            0.22,
+            0.24,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "id": 30,
+      "name": "QA meter X 2",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          -355,
+          0,
+          1
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          0.012,
+          4,
+          0.012
+        ]
+      },
+      "components": {
+        "mesh": {
+          "primitive": "cube",
+          "asset": "",
+          "previewMaterial": "none",
+          "tint": [
+            0.2,
+            0.22,
+            0.24,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "id": 31,
+      "name": "QA meter Y 2",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          -555,
+          200,
+          1
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          4,
+          0.012,
+          0.012
+        ]
+      },
+      "components": {
+        "mesh": {
+          "primitive": "cube",
+          "asset": "",
+          "previewMaterial": "none",
+          "tint": [
+            0.2,
+            0.22,
+            0.24,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "id": 32,
+      "name": "QA mirrored cube",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          -650,
+          -115,
+          46
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          -0.8,
+          0.6,
+          0.9
+        ]
+      },
+      "components": {
+        "mesh": {
+          "primitive": "cube",
+          "asset": "",
+          "previewMaterial": "brick",
+          "tint": [
+            0.7,
+            0.72,
+            0.75,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "id": 33,
+      "name": "QA stretched sphere",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          -555,
+          -115,
+          52
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          0.7,
+          1.15,
+          0.9
+        ]
+      },
+      "components": {
+        "mesh": {
+          "primitive": "sphere",
+          "asset": "",
+          "previewMaterial": "steel",
+          "tint": [
+            0.7,
+            0.72,
+            0.75,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "id": 34,
+      "name": "QA small cube",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          -470,
+          -115,
+          8
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          0.12,
+          0.12,
+          0.12
+        ]
+      },
+      "components": {
+        "mesh": {
+          "primitive": "cube",
+          "asset": "",
+          "previewMaterial": "none",
+          "tint": [
+            0.9,
+            0.6,
+            0.24,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "id": 35,
+      "name": "QA hierarchy root",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          -650,
+          70,
+          25
+        ],
+        "rotation": [
+          0,
+          0,
+          0.25881904510252074,
+          0.9659258262890683
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "components": {}
+    },
+    {
+      "id": 36,
+      "name": "QA hierarchy child",
+      "parent": 35,
+      "active": true,
+      "transform": {
+        "position": [
+          0,
+          0,
+          25
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          0.55,
+          0.5
+        ]
+      },
+      "components": {
+        "mesh": {
+          "primitive": "cube",
+          "asset": "",
+          "previewMaterial": "none",
+          "tint": [
+            0.25,
+            0.55,
+            0.85,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "id": 37,
+      "name": "QA nested grandchild",
+      "parent": 36,
+      "active": true,
+      "transform": {
+        "position": [
+          75,
+          0,
+          70
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          0.35,
+          0.35,
+          0.35
+        ]
+      },
+      "components": {
+        "mesh": {
+          "primitive": "cube",
+          "asset": "",
+          "previewMaterial": "none",
+          "tint": [
+            0.85,
+            0.5,
+            0.25,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "id": 38,
+      "name": "QA overlapping A",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          -480,
+          65,
+          50
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          0.95,
+          0.9,
+          1
+        ]
+      },
+      "components": {
+        "mesh": {
+          "primitive": "cube",
+          "asset": "",
+          "previewMaterial": "steel",
+          "tint": [
+            0.7,
+            0.72,
+            0.75,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "id": 39,
+      "name": "QA overlapping B",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          -455,
+          95,
+          72
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          0.65,
+          0.65,
+          1.4
+        ]
+      },
+      "components": {
+        "mesh": {
+          "primitive": "cube",
+          "asset": "",
+          "previewMaterial": "brick",
+          "tint": [
+            0.7,
+            0.72,
+            0.75,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "id": 40,
+      "name": "QA tall shadow caster",
+      "parent": 0,
+      "active": true,
+      "transform": {
+        "position": [
+          -540,
+          162,
+          100
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          0.4,
+          0.4,
+          2
+        ]
+      },
+      "components": {
+        "mesh": {
+          "primitive": "cube",
+          "asset": "",
+          "previewMaterial": "concrete",
+          "tint": [
+            0.7,
+            0.72,
+            0.75,
+            1
+          ]
+        }
+      }
+    }
+  ]
+}

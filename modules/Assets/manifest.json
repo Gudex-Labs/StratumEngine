@@ -1,10 +1,33 @@
 {
-  "schema":1,
-  "id":"stratum.assets",
-  "version":"0.1.0",
-  "abi":1,
-  "library":"StratumAssets.dll",
-  "profiles":["editor"],
-  "dependencies":[],
-  "provides":[{"id":"stratum.assets","version":1}]
+  "schema": 1,
+  "id": "stratum.assets",
+  "version": "0.1.0",
+  "abi": 1,
+  "library": "StratumAssets.dll",
+  "profiles": [
+    "editor"
+  ],
+  "dependencies": [],
+  "provides": [
+    {
+      "id": "stratum.assets",
+      "version": 1
+    },
+    {
+      "id": "stratum.assets.texture",
+      "version": 1
+    },
+    {
+      "id": "stratum.assets.texture",
+      "version": 2
+    },
+    {
+      "id": "stratum.assets.material",
+      "version": 1
+    },
+    {
+      "id": "stratum.assets.material_graph",
+      "version": 1
+    }
+  ]
 }

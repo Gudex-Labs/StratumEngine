@@ -12,5 +12,19 @@
     "url": "https://github.com/libsdl-org/SDL/releases/download/release-3.4.20/SDL3-3.4.20.tar.gz",
     "sha256": "f3bb06f55bed9557227a700af2ea62e49497ebdf58037732a731a5fb3ef8581f",
     "license": "Zlib"
+  },
+  "materialx": {
+    "version": "1.39.4",
+    "filename": "MaterialX-1.39.4.tar.gz",
+    "url": "https://codeload.github.com/AcademySoftwareFoundation/MaterialX/tar.gz/refs/tags/v1.39.4",
+    "sha256": "ce9c1a3b84a060d6280d355a72bf42b53837ee7bcc5a566cab1e927c64078fd9",
+    "license": "Apache-2.0"
+  },
+  "directxtex": {
+    "version": "may2026",
+    "filename": "DirectXTex-may2026.tar.gz",
+    "url": "https://codeload.github.com/microsoft/DirectXTex/tar.gz/refs/tags/may2026",
+    "sha256": "204ae68a66fb15d87867d836efbac9ae5aa799ca2a1867024d96a8168fa3651f",
+    "license": "MIT"
   }
 }

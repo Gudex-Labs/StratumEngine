@@ -1,20 +1,33 @@
-import React,{useMemo,useRef,useState} from 'react';
+import React,{useEffect,useMemo,useRef,useState} from 'react';
+import {parseNumericDraft} from './numeric-edit';
 
 export type Entity={id:number;stableId:number;parent:number;name:string;active:boolean;effectiveActive:boolean;
  model:number[];euler:number[];components:Record<string,Record<string,unknown>>;
  transform:{position:number[];rotation:number[];scale:number[]}};
-export type Level={id:string;name:string;dirty:boolean;revision:number;entities:Entity[];affected?:number;undo?:boolean;redo?:boolean};
+export type Level={id:string;name:string;dirty:boolean;revision:number;generation?:number;entities:Entity[];affected?:number;undo?:boolean;redo?:boolean};
 export type Edit={command:string;args:Record<string,unknown>};
 type Icon=React.ComponentType<{name:string;size?:number}>;
 export type Field={key:string;label:string;type:'number'|'bool'|'enum'|'color'|'string';options?:string[]};
 export type Component={key:string;label:string;default:Record<string,unknown>;fields:Field[]};
 type Ops=(command:string,args?:unknown)=>void;
 
+export function selectionEdits(action:'delete'|'duplicate',ids:number[],entities:Entity[]):Edit[]{
+ const lookup=new Map(entities.map(e=>[e.id,e]));
+ const selected=new Set(ids);
+ return ids.flatMap(id=>{
+  const entity=lookup.get(id);if(!entity)return [];
+  if(action==='duplicate')return [{command:'duplicate',args:{id,name:entity.name.slice(0,28)+' Copy'}}];
+  for(let p=entity.parent;p;p=lookup.get(p)?.parent??0)if(selected.has(p))return [];
+  return [{command:'destroy',args:{id}}];
+ });
+}
+
 export function Outliner({level,entities,ids,query,select,edit,Icon}:{level:string;entities:Entity[];ids:number[];query:string;
  select:(ids:number[])=>void;edit:Ops;Icon:Icon}){
  const [closed,setClosed]=useState<Set<number>>(()=>new Set()),[anchor,setAnchor]=useState(0);
  const [renaming,setRenaming]=useState(0),[expanded,setExpanded]=useState(true);
  const [menu,setMenu]=useState<{id:number;x:number;y:number}>();
+ useEffect(()=>{const close=()=>setMenu(undefined);window.addEventListener('stratum:dismiss-popup',close);return()=>window.removeEventListener('stratum:dismiss-popup',close)},[]);
  const children=useMemo(()=>{
   const result=new Map<number,Entity[]>();
   for(const item of entities){const group=result.get(item.parent);if(group)group.push(item);else result.set(item.parent,[item]);}
@@ -51,19 +64,11 @@ export function Outliner({level,entities,ids,query,select,edit,Icon}:{level:stri
     {command:'component',args:{id:entity.id,key:'visibility',action:'update',values}}]});
  }
  function remove(targets:number[]){
-  const selected=new Set(targets);
-  const lookup=new Map(entities.map(e=>[e.id,e]));
-  const roots=targets.filter(id=>{
-   for(let p=lookup.get(id)?.parent;p;p=lookup.get(p)?.parent)if(selected.has(p))return false;
-   return true;
-  });
-  if(roots.length)edit('batch',{edits:roots.map(id=>({command:'destroy',args:{id}}))});
+  const edits=selectionEdits('delete',targets,entities);
+  if(edits.length)edit('batch',{edits});
  }
  function duplicate(targets:number[]){
-  const edits=targets.flatMap(id=>{
-   const obj=entities.find(e=>e.id===id);
-   return obj?[{command:'duplicate',args:{id,name:obj.name.slice(0,28)+' Copy'}}]:[];
-  });
+  const edits=selectionEdits('duplicate',targets,entities);
   if(edits.length)edit('batch',{edits});
  }
  return <>
@@ -114,18 +119,26 @@ export function Outliner({level,entities,ids,query,select,edit,Icon}:{level:stri
 }
 
 function NumberField({value,label,apply,step=1}:{value:number|undefined;label:string;apply:(value:number)=>void;step?:number}){
- const [draft,setDraft]=useState<string>(),drag=useRef<{start:number;value:number;current:number}|undefined>(undefined);
+ const [draft,setDraft]=useState<string>(),draftRef=useRef<string|undefined>(undefined),drag=useRef<{start:number;value:number;current:number}|undefined>(undefined);
+ function change(text:string|undefined){draftRef.current=text;setDraft(text);}
+ function commit(){
+  const raw=draftRef.current;if(raw===undefined)return;
+  const next=parseNumericDraft(raw);change(undefined);
+  if(next!==undefined&&next!==value)apply(next);
+ }
  return <div className="number-field">
   <button type="button" className="numeric-drag" title={'Drag '+label} aria-label={'Drag '+label}
    onPointerDown={e=>{if(e.button!==0)return;const n=value??0;drag.current={start:e.clientX,value:n,current:n};e.currentTarget.setPointerCapture(e.pointerId);}}
-   onPointerMove={e=>{if(!drag.current)return;const d=drag.current;d.current=Math.round((d.value+(e.clientX-d.start)*step*.25)*10000)/10000;setDraft(String(d.current));}}
-   onPointerUp={()=>{const d=drag.current;drag.current=undefined;setDraft(undefined);if(d&&d.current!==d.value)apply(d.current);}}
-   onLostPointerCapture={()=>{drag.current=undefined;setDraft(undefined);}}>↔</button>
+   onPointerMove={e=>{if(!drag.current)return;const d=drag.current;d.current=Math.round((d.value+(e.clientX-d.start)*step*.25)*10000)/10000;change(String(d.current));}}
+   onPointerUp={()=>{const d=drag.current;drag.current=undefined;change(undefined);if(d&&d.current!==d.value)apply(d.current);}}
+   onLostPointerCapture={()=>{drag.current=undefined;change(undefined);}}>↔</button>
   <input aria-label={label} type="text" inputMode="decimal" placeholder={value===undefined?'Multiple values':undefined}
    value={draft??(value===undefined?'':String(Number(value.toFixed(5))))}
-   onChange={e=>setDraft(e.target.value)} onBlur={()=>setDraft(undefined)} onKeyDown={e=>{
-    if(e.key==='Enter'&&draft?.trim()&&Number.isFinite(Number(draft))){apply(Number(draft));setDraft(undefined);e.currentTarget.blur()}
-    if(e.key==='Escape'){e.stopPropagation();setDraft(undefined);e.currentTarget.blur()}
+   aria-invalid={draft!==undefined&&parseNumericDraft(draft)===undefined||undefined}
+   title="Enter or click away to apply; Escape cancels"
+   onChange={e=>change(e.target.value)} onBlur={()=>{if(!drag.current)commit()}} onKeyDown={e=>{
+    if(e.key==='Enter'){e.preventDefault();e.stopPropagation();if(draftRef.current===undefined||parseNumericDraft(draftRef.current)!==undefined){commit();e.currentTarget.blur()}}
+    if(e.key==='Escape'){e.preventDefault();e.stopPropagation();change(undefined);e.currentTarget.blur()}
    }}/>
  </div>;
 }
@@ -154,7 +167,7 @@ export function WorldDetails({entities,metadata,query,edit}:{entities:Entity[];m
    const label=field==='euler'?'Rotation':field==='position'?'Position':'Scale';
    return <div className="prop world-vector" key={field}><span>{label}</span><div className="xyz">
     {[0,1,2].map((axis)=><div key={axis} className={'axis axis'+axis}><NumberField value={equal(e=>get(e)[axis])}
-     label={label+' '+['X','Y','Z'][axis]} step={field==='scale'?.02:1} apply={value=>batch('transform',entity=>({[field]:get(entity).map((v,i)=>i===axis?value:v)}))}/></div>)}
+     label={label+' '+['X','Y','Z'][axis]} step={field==='scale'?.02:1} apply={value=>batch('transform',()=>({axisEdit:{field,index:axis,value}}))}/></div>)}
    </div></div>;
   })}
   <button className="tool" onClick={()=>batch('transform',()=>({position:[0,0,0],euler:[0,0,0],scale:[1,1,1]}))}>Reset Transform</button>
@@ -162,6 +175,7 @@ export function WorldDetails({entities,metadata,query,edit}:{entities:Entity[];m
  {metadata.filter(component=>entities.every(e=>e.components[component.key])&&match(component.label,...component.fields.map(f=>f.label))).map(component=>
   <details key={component.key} open><summary>{component.label}</summary>
    {component.fields.filter(field=>match(component.label,field.label)).map(field=>{
+    if(component.key==='mesh'&&['tint','previewMaterial'].includes(field.key)&&entities.some(e=>!!e.components.mesh.materialAsset))return null;
     const value=equal(e=>e.components[component.key][field.key]);
     const apply=(v:unknown)=>setProp(component.key,field.key,v);
     return <div className="prop" key={field.key}><label>{field.label}</label>
@@ -177,6 +191,7 @@ export function WorldDetails({entities,metadata,query,edit}:{entities:Entity[];m
        apply={v=>batch('component',e=>({key:component.key,action:'update',values:{[field.key]:(e.components[component.key][field.key] as number[]).map((n,i)=>i===index?v:n)}}))}/>)}</div>}</div>
     </div>;
    })}
+   {component.key==='mesh'&&entities.some(e=>!!e.components.mesh.materialAsset)&&<><small>Appearance follows the saved Material asset.</small><button className="tool" onClick={()=>batch('component',()=>({key:'mesh',action:'update',values:{materialAsset:''}}))}>Detach Material (restore local values)</button></>}
    <button className="tool" onClick={()=>batch('component',()=>({key:component.key,action:'reset'}))}>Reset to Default</button>
    <button className="tool" onClick={()=>batch('component',()=>({key:component.key,action:'remove'}))}>Remove Component</button>
   </details>)}

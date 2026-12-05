@@ -3,12 +3,16 @@
 #include <stratum/math/math.hpp>
 #include <stratum/world.h>
 #include <stratum/world_brush.h>
+#include <stratum/world_brush_surface.h>
+#include <stratum/world_texture.h>
 #include <stratum/brush.hpp>
 #include <json.hpp>
 
+#include <array>
 #include <map>
 #include <deque>
 #include <memory>
+#include <optional>
 #include <limits>
 #include <string_view>
 #include <vector>
@@ -21,7 +25,13 @@ class World {
 public:
     Json request(std::string_view command,const Json& args);
     StratumResult visit(StratumWorldVisitor,void*);
+    StratumResult preview_material(uint64_t entity,uint32_t* out) const;
+    StratumResult mesh_material_link(uint64_t,char*,uint32_t) const;
+    StratumResult surface_material_link(uint64_t,uint32_t,char*,uint32_t);
+    StratumResult mesh_texture(uint64_t,char*,uint32_t) const;
+    StratumResult surface_texture(uint64_t,uint32_t,char*,uint32_t);
     StratumResult brush_mesh(StratumWorldBrushReply,void*);
+    StratumResult brush_surface_batches(StratumBrushSurfaceReply,void*);
 
 private:
     struct Entity {
@@ -43,13 +53,24 @@ private:
     struct Gesture {
         Snapshot before;
         Json settings;
+        math::Vec3 rotationRadial{};
+        double rotationDegrees{};
+        float appliedDegrees{};
+        std::vector<uint32_t> roots;
+        bool group=false;
+        float appliedFactor=1.f;
     };
     Entities entities_;
-    std::shared_ptr<const std::map<uint32_t,brush::Solid>> brushSources_;
+    // Editor-only drag preview: never part of Entities, Snapshot or serialization.
+    struct MaterialPreview { uint64_t entity{}; std::string preset; std::array<float,4> tint{}; std::string texture; };
+    std::optional<MaterialPreview> materialPreview_;
+    std::shared_ptr<const std::map<uint32_t,brush::Solid>> brushSurfaces_;
     std::shared_ptr<const brush::Mesh> generated_;
+    struct SurfaceBatch {brush::Mesh mesh;uint32_t material{};std::array<float,4> tint{};std::string texture,materialAsset;};
+    std::shared_ptr<const std::vector<SurfaceBatch>> surfaceBatches_;
     std::string brushKey_;
     uint32_t meshVersion_{};
-    float gridStep_=50;
+    float gridStep_=1;
     std::deque<Snapshot> undo_,redo_;
     std::optional<Gesture> gesture_;
     std::vector<uint32_t> order_;

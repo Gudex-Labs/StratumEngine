@@ -1,0 +1,25 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <nodegraph name="NG_stratum_surface_values">
+    <constant name="stratum_value_0" type="color3" nodedef="ND_constant_color3" stratum_node_id="albedo">
+      <input name="value" type="color3" value="9.10000026e-01, 6.29999995e-01, 2.50000000e-01" />
+    </constant>
+    <constant name="stratum_value_1" type="float" nodedef="ND_constant_float" stratum_node_id="param_3" stratum_parameter="true">
+      <input name="value" type="float" value="1.00000000e+00" />
+    </constant>
+    <constant name="stratum_value_2" type="float" nodedef="ND_constant_float" stratum_node_id="param_2" stratum_parameter="true">
+      <input name="value" type="float" value="1.59999996e-01" />
+    </constant>
+    <output name="base" type="color3" nodename="stratum_value_0" />
+    <output name="metallic" type="float" nodename="stratum_value_1" />
+    <output name="roughness" type="float" nodename="stratum_value_2" />
+  </nodegraph>
+  <standard_surface name="StratumSurface" type="surfaceshader" nodedef="ND_standard_surface_surfaceshader">
+    <input name="base_color" type="color3" output="base" nodegraph="NG_stratum_surface_values" />
+    <input name="metalness" type="float" output="metallic" nodegraph="NG_stratum_surface_values" />
+    <input name="specular_roughness" type="float" output="roughness" nodegraph="NG_stratum_surface_values" />
+  </standard_surface>
+  <surfacematerial name="StratumMaterial" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="StratumSurface" />
+  </surfacematerial>
+</materialx>

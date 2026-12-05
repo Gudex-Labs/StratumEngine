@@ -1,19 +1,23 @@
 import React,{useEffect,useState} from 'react';
 import type {Entity} from './WorldPanels';
+import type {Asset} from './ContentBrowser';
+import {SurfacePanel,type SurfaceOverride} from './SurfacePanel';
 
 export type GeometryMode='object'|'face'|'edge'|'vertex';
 const presets=['box','wedge','cylinder','cone','sphere','staircase','floor','wall','ceiling'] as const;
 type Preset=typeof presets[number];
 const shapes:Record<string,[number,number,number]>={floor:[500,500,20],wall:[400,25,300],ceiling:[500,500,20],staircase:[360,160,180]};
 
-export function GeometryPanel({entity,mode,setMode,index,setIndex,revision,grid,edit,info,onError}:{
+export function GeometryPanel({entity,mode,setMode,index,setIndex,revision,grid,edit,info,onError,assets}:{
  entity?:Entity;mode:GeometryMode;setMode:(mode:GeometryMode)=>void;index:number;setIndex:(value:number)=>void;revision:number;
- grid:number;edit:(action:string,params?:unknown)=>void;info:(id:number)=>Promise<unknown>;onError:(error:unknown)=>void}){
+ assets:Asset[];grid:number;edit:(action:string,params?:unknown)=>void;info:(id:number)=>Promise<unknown>;onError:(error:unknown)=>void}){
  const [preset,setPreset]=useState<Preset>('box'),[sizes,setSizes]=useState(['100','100','100']);
  const [segments,setSegments]=useState(16),[operation,setOperation]=useState('add');
  const [geometry,setGeometry]=useState<{faces:number;edges:number;vertices:number;bounds:{min:number[];max:number[]}}>();
  const [delta,setDelta]=useState(['0','0','0']),[extrude,setExtrude]=useState('25'),[factor,setFactor]=useState('1');
  const brush=entity?.components.brush;
+ const surfaceOverrides=(brush?.surfaces as SurfaceOverride[]|undefined)??[];
+ const surface=surfaceOverrides.find(s=>s.face===index)?.surface;
  useEffect(()=>{
   setGeometry(undefined);
   if(!entity||!brush)return;
@@ -65,6 +69,8 @@ export function GeometryPanel({entity,mode,setMode,index,setIndex,revision,grid,
     <button className="tool" onClick={()=>apply()} disabled={!count}>Apply Element Transform</button>
     {mode==='face'&&<div className="prop"><button className="tool" disabled={!count} onClick={()=>apply(Number(extrude))}>Extrude Face</button><input type="number" aria-label="Extrude centimeters" value={extrude} onChange={e=>setExtrude(e.target.value)}/></div>}
    </>}
+   {surfaceOverrides.length>0&&<div className="subbar"><small>Reset surfaces before changing source topology.</small><button className="tool" onClick={()=>edit('brushSurface',{id:entity.id,resetAll:true})}>Reset All Surfaces</button></div>}
+   {mode==='face'&&geometry&&Number.isInteger(index)&&index>=0&&index<geometry.faces&&<SurfacePanel key={entity.id+':'+index+':'+JSON.stringify(surface??null)} face={index} current={surface} assets={assets} apply={value=>edit('brushSurface',{id:entity.id,face:index,surface:value})} reset={()=>edit('brushSurface',{id:entity.id,face:index,reset:true})}/>}
   </details>}
  </div>;
 }

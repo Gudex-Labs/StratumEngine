@@ -6,12 +6,15 @@
 #include <Windows.h>
 
 #include <cwchar>
+#include "hwnd_preview.hpp"
 
 namespace {
 struct Platform {
     const StratumHostApi* host;
     SDL_Window* window{};
     SDL_GLContext context{};
+    HWND child{};
+    stratum::hwnd_preview::Parent parent{};
     DWORD owner{GetCurrentThreadId()};
     bool sdl_started{};
     bool video{};
@@ -43,6 +46,7 @@ void teardown(Platform& state) noexcept {
     }
     if (state.window) SDL_DestroyWindow(state.window);
     state.window = nullptr;
+    stratum::hwnd_preview::destroy(state.child);
 }
 void destroy_window(void* instance) noexcept {
     auto& state = *static_cast<Platform*>(instance);
@@ -96,10 +100,11 @@ StratumResult acquire(void* instance, const StratumGlWindowOptions* opts) noexce
             !SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE,8) ||
             !SDL_GL_SetAttribute(SDL_GL_FRAMEBUFFER_SRGB_CAPABLE,1)) return sdl_error(state);
 
-        state.window=SDL_CreateWindow(opts->title,opts->width,opts->height,
+        state.window=state.parent.window?stratum::hwnd_preview::create(state.parent,state.child):
+            SDL_CreateWindow(opts->title,opts->width,opts->height,
             SDL_WINDOW_OPENGL|SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIGH_PIXEL_DENSITY|SDL_WINDOW_HIDDEN);
         if (state.window) {
-            if (!SDL_SetWindowMinimumSize(state.window,480,320)) {
+            if (!state.child && !SDL_SetWindowMinimumSize(state.window,480,320)) {
                 sdl_error(state);
                 teardown(state);
                 return STRATUM_FAILED;
@@ -217,9 +222,15 @@ StratumResult init(void* instance) noexcept {
         stratum::sdk::log(state.host,STRATUM_ERROR,"SDL3_DYNAMIC_API is incompatible with the pinned window backend");
         return STRATUM_INVALID;
     }
+    try {state.parent=stratum::hwnd_preview::requested_parent();}
+    catch(const std::exception& error) {stratum::sdk::log(state.host,STRATUM_ERROR,error.what());return STRATUM_INVALID;}
     state.sdl_started=true;
     if (!SDL_SetHintWithPriority(SDL_HINT_WINDOWS_GAMEINPUT,"0",SDL_HINT_OVERRIDE) ||
         !SDL_InitSubSystem(SDL_INIT_VIDEO)) return sdl_error(state);
+    if(state.parent.window) {
+        SDL_SetEventEnabled(SDL_EVENT_DROP_FILE,false);
+        SDL_SetEventEnabled(SDL_EVENT_DROP_TEXT,false);
+    }
     state.video=true;
     StratumToken token{};
     const StratumService window{sizeof(window),STRATUM_WINDOW_VERSION,&window_api,&state,sizeof(window_api)};

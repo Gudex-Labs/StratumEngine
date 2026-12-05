@@ -50,6 +50,8 @@ void descriptors() {
     expect(!ValidTexture(t,8192),"Invalid padded stride");
     expect(!ValidExtent(0,2,8192,4)&&!ValidExtent(8192,8192,8192,8)&&
            ValidExtent(1920,1080,8192,8),"FBO bounds");
+    expect(ValidExtent(3840,2160,8192,16)&&!ValidExtent(3840,2160,8192,16+12*4)&&
+           ValidExtent(1920,1080,8192,16+12*4),"HDR and multisample storage budget");
 
     Pool<int,STRATUM_MESH> pool;
     const auto h=pool.insert(12);

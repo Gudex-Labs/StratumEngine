@@ -1,5 +1,5 @@
 'use strict';
-const {Bridge}=require('../desktop/bridge.cjs');
+const {Bridge}=require('./diagnostic-bridge.cjs');
 const assert=require('node:assert/strict');
 const {randomUUID,createHash}=require('node:crypto');
 const fs=require('node:fs');
@@ -41,6 +41,22 @@ async function run(){
   const {scene}=await world('export');
   await world('load',{project,scene});
   assert.equal(bytes(await frame()),bytes(loft));
+  // Isolated source face with visible top: use actual GPU readback, not a
+  // CSS preview. No existing scene or fixture is changed.
+  await world('clear');
+  const box=await world('create',fixture('Surface QA',[200,160,120],[0,0,60]));
+  const plain=bytes(await frame());
+  const surface={preset:'brick',tint:[1,1,1],repeat:[1,1],offset:[0,0],rotation:0};
+  await world('brushSurface',{id:box.affected,face:1,surface});
+  const painted=bytes(await frame());assert.notEqual(painted,plain,'Face material must change rendered pixels');
+  await world('brushSurface',{id:box.affected,face:1,surface:{...surface,repeat:[2,3],offset:[.23,.41],rotation:37}});
+  const mapped=bytes(await frame());assert.notEqual(mapped,painted,'UV controls must change rendered pixels');
+  await world('undo');assert.equal(bytes(await frame()),painted,'UV undo restores pixels');
+  await world('undo');assert.equal(bytes(await frame()),plain,'Material undo restores pixels');
+  await world('redo');await world('redo');assert.equal(bytes(await frame()),mapped,'Surface redo restores pixels');
+  const surfaceScene=(await world('export')).scene;
+  await world('load',{project,scene:surfaceScene});assert.equal(bytes(await frame()),mapped,'Surface level roundtrip');
+  console.log('PASS actual OpenGL surface material, UV pixel changes, undo/redo and roundtrip');
   const demo=JSON.parse(fs.readFileSync(path.resolve(__dirname,'../../../examples/BrushWorkshop/Maps/Untitled.stratumscene'),'utf8'));
   const start=performance.now();
   await world('load',{project,scene:demo});

@@ -17,6 +17,11 @@
       "version": "0.1.0",
       "required": true,
       "id": "stratum.world"
+    },
+    {
+      "id": "stratum.assets",
+      "version": "0.1.0",
+      "required": true
     }
   ],
   "provides": [
@@ -39,6 +44,18 @@
     {
       "version": 1,
       "id": "stratum.render.demo.preview"
+    },
+    {
+      "id": "stratum.render.demo.material_preview",
+      "version": 1
+    },
+    {
+      "id": "stratum.render.demo.material_view",
+      "version": 1
+    },
+    {
+      "id": "stratum.render.demo.graph_view",
+      "version": 1
     }
   ]
 }

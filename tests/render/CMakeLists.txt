@@ -24,3 +24,8 @@ if(STRATUM_BUILD_EDITOR AND STRATUM_RENDER_GPU_TESTS)
     set_tests_properties(renderer.gpu_smoke renderer.gpu_cycles renderer.gpu_rollback
         PROPERTIES LABELS gpu RUN_SERIAL TRUE TIMEOUT 120)
 endif()
+
+add_executable(StratumGridPolicyTests grid_policy_tests.cpp)
+stratum_target(StratumGridPolicyTests)
+target_link_libraries(StratumGridPolicyTests PRIVATE StratumRendererContract)
+add_test(NAME renderer.grid_policy COMMAND StratumGridPolicyTests)

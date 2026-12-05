@@ -3,9 +3,9 @@
 const assert=require('node:assert/strict');
 const path=require('node:path');
 const {performance}=require('node:perf_hooks');
-const {Bridge}=require('../desktop/bridge.cjs');
+const {Bridge}=require('./diagnostic-bridge.cjs');
 async function run(){
- const exe=path.resolve(process.argv[2]||'../../out/windows-msvc/bin/Release/StratumEditorBridge.exe');
+ const exe=path.resolve(process.argv[2]||'../../out/windows-msvc/bin/Release/StratumEditorGpuTest.exe');
  const sizes=[[640,360],[800,450],[960,540]];
  const modes=['lit','unlit','wireframe'];
  const results=[];
@@ -13,7 +13,7 @@ async function run(){
   const bridge=new Bridge(exe,[],{cwd:path.dirname(exe)});
   const start=performance.now();let last=0,peakMs=0;
   try{
-   const ready=await bridge.ready;assert.equal(ready.version,'0.1.0-editor.p6');assert.equal(ready.protocol,1);
+   const ready=await bridge.ready;assert.equal(ready.version,'0.1.0-editor.hwnd.8');assert.equal(ready.protocol,1);
    for(let i=0;i<40;i++){
     const [width,height]=sizes[i%sizes.length], angle=i*.15;
     const params={width,height,mode:modes[i%modes.length],ortho:i%7===0,camera:{eye:[-680*Math.cos(angle),-680*Math.sin(angle),305],target:[0,0,58],orthoHalfHeight:305}};

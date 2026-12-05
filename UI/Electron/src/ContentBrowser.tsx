@@ -1,11 +1,12 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import type {Level} from './WorldPanels';
+import {materialSwatch,type Material} from './MaterialDialog';
 
-export type Asset={id:string;root:'project'|'engine'|'maps';path:string;name:string;kind:string;stamp?:string;bytes?:number;primitive?:string;missing?:boolean;error?:string};
+export type Asset={id:string;root:'project'|'engine'|'maps';path:string;name:string;kind:string;stamp?:string;bytes?:number;primitive?:string;material?:Material;texture?:{width:number;height:number;format:number};missing?:boolean;error?:string};
 type Location={root:Asset['root'];folder:string};
 type Icon=React.ComponentType<{name:string;size?:number}>;
 type Props={items:Asset[];setItems:(items:Asset[])=>void;selected?:number;call:(action:string,args?:unknown)=>Promise<unknown>;
- setLevel:(level:Level,select?:boolean)=>void;inspect:(shader:string)=>void;onError:(error:unknown)=>void;
+ setLevel:(level:Level,select?:boolean)=>void;inspect:(shader:string)=>void;onError:(error:unknown)=>void;armNativeDrop?:(token:string,id:string)=>void;
  list:boolean;setList:(value:boolean)=>void;size:number;setSize:(value:number)=>void;Icon:Icon};
 const labels={project:'Project Content',engine:'Engine Content',maps:'Levels'};
 const dir=(name:string)=>name.includes('/')?name.slice(0,name.lastIndexOf('/')):'';
@@ -17,9 +18,11 @@ export function ContentBrowser(props:Props){
  const [location,setLocation]=useState<Location>({root:'project',folder:''}),[back,setBack]=useState<Location[]>([]),[forward,setForward]=useState<Location[]>([]);
  const [query,setQuery]=useState(''),[filter,setFilter]=useState(''),[sort,setSort]=useState('name'),[ids,setIds]=useState<string[]>([]);
  const [menu,setMenu]=useState<{x:number;y:number;id?:string}>();
+ useEffect(()=>{const close=()=>setMenu(undefined);window.addEventListener('stratum:dismiss-popup',close);return()=>window.removeEventListener('stratum:dismiss-popup',close)},[]);
  const [entry,setEntry]=useState<{title:string;value:string;submit:(value:string)=>void}>();
  const [clipboard,setClipboard]=useState<{paths:string[];action:'move'|'copy'}>();
  const [thumbs,setThumbs]=useState<Record<string,string>>({});
+ const dragToken=useRef<{id:string;token:string}|undefined>(undefined);
  const [limit,setLimit]=useState(80),anchor=useRef<string|undefined>(undefined);
  const all=useMemo(()=>{
   const next=items.slice(), engine=items.filter(i=>i.root==='engine');
@@ -32,7 +35,7 @@ export function ContentBrowser(props:Props){
  .sort((a,b)=>(Number(b.kind==='folder')-Number(a.kind==='folder'))||(sort==='type'?a.kind.localeCompare(b.kind):sort==='size'?(b.bytes??0)-(a.bytes??0):0)||a.name.localeCompare(b.name)),[all,location,query,filter,sort]);
  const active=all.filter(item=>ids.includes(item.id));
  const thumbnailKey=(item:Asset)=>item.id+':'+(item.stamp||'');
- const preview=visible.slice(0,Math.min(limit,48)).filter(item=>item.kind==='primitive'&&!item.missing&&!item.error);
+ const preview=visible.slice(0,Math.min(limit,48)).filter(item=>['primitive','texture'].includes(item.kind)&&!item.missing&&!item.error);
  const previewKey=preview.map(thumbnailKey).join('|');
  useEffect(()=>{
   if(props.list)return;
@@ -71,6 +74,10 @@ export function ContentBrowser(props:Props){
   try{
    const result=await props.call(command,args);
    if(Array.isArray(result)){props.setItems(result as Asset[]);setThumbs({});}
+   else if(command==='importTexture'&&result&&typeof result==='object'&&'failures' in result){
+    if('items' in result&&Array.isArray(result.items)){props.setItems(result.items as Asset[]);setThumbs({});}
+    if(Array.isArray(result.failures)&&result.failures.length)props.onError(new Error(result.failures.join('\n')));
+   }
    else if(result&&['openLevel','instantiate','assign'].includes(command))props.setLevel(result as Level,command==='instantiate');
   }catch(error){props.onError(error);}
  }
@@ -79,6 +86,9 @@ export function ContentBrowser(props:Props){
   if(item.kind==='folder')navigate({root:item.root,folder:item.path});
   else if(item.kind==='level'&&item.root==='maps')void action('openLevel',{id:item.id});
   else if(item.kind==='shader'&&item.root==='engine')props.inspect(item.name);
+  else if(item.kind==='texture')void action('openMaterialEditor',{folder:dir(item.path),texture:item.id});
+  else if(item.kind==='materialx')void action('importMaterialX',{id:item.id});
+  else if(item.kind==='material'&&item.material)void action('openMaterialEditor',{id:item.id});
   else if(['primitive','brush'].includes(item.kind))void action('instantiate',{id:item.id});
  }
  function drop(e:React.DragEvent,folder:string){
@@ -119,6 +129,7 @@ export function ContentBrowser(props:Props){
      {button('Forward','arrow',()=>{const next=forward.at(-1);if(next){setForward(forward.slice(0,-1));setBack(old=>[...old,location]);navigate(next,false)}},!forward.length)}
      {button('Refresh','refresh',()=>void action('list'))}
      {button('New Folder','folder',createFolder,location.root!=='project')}
+     <button className="tool" disabled={location.root!=='project'} title="Import PNG, JPEG, BMP, TGA, DDS or HDR" onClick={()=>void action('importTexture',{folder:location.folder})}>Import Textures</button>
      <div className="crumb"><button onClick={()=>navigate({root:location.root,folder:''})}>{labels[location.root]}</button>
       {segments.map((part,index)=><React.Fragment key={index}><Icon name="arrow" size={11}/><button onClick={()=>navigate({root:location.root,folder:segments.slice(0,index+1).join('/')})}>{part}</button></React.Fragment>)}</div>
      {button('List View','list',()=>props.setList(true))}
@@ -127,23 +138,37 @@ export function ContentBrowser(props:Props){
     <div className="asset-search">
      {!props.list&&<input aria-label="Thumbnail size" className="tile-size" type="range" min="75" max="140" step="5" value={props.size} onChange={e=>props.setSize(Number(e.target.value))}/>}
      <input className="asset-query inline-edit" aria-label="Search assets" placeholder="Search assets" value={query} onChange={e=>{setQuery(e.target.value);setLimit(80)}}/>
-     <select aria-label="Asset type" value={filter} onChange={e=>setFilter(e.target.value)}><option value="">All types</option>{['folder','level','primitive','brush','shader','file'].map(type=><option key={type} value={type}>{type}</option>)}</select>
+     <select aria-label="Asset type" value={filter} onChange={e=>setFilter(e.target.value)}><option value="">All types</option>{['folder','level','primitive','brush','material','materialx','texture','shader','file'].map(type=><option key={type} value={type}>{type}</option>)}</select>
      <select aria-label="Sort assets" value={sort} onChange={e=>setSort(e.target.value)}><option value="name">Name</option><option value="type">Type</option><option value="size">Size</option></select>
     </div>
     <div className={props.list?'assetlist':'assetgrid'} style={{'--asset-size':props.size/100} as React.CSSProperties}
      onContextMenu={e=>{e.preventDefault();setMenu({x:Math.min(e.clientX,innerWidth-220),y:Math.min(e.clientY,innerHeight-225)})}}>
      {visible.slice(0,limit).map(item=><button key={item.id} className={'asset '+(ids.includes(item.id)?'selected ':'')+(item.missing?'asset-missing':'')}
       onClick={e=>selectAsset(item,e)} onDoubleClick={()=>open(item)} title={item.error||item.path} draggable={!item.missing&&(item.root==='project'||['primitive','brush'].includes(item.kind))}
+      onPointerDown={e=>{
+       if(e.button!==0||!props.armNativeDrop||item.missing||item.error||!['primitive','brush','material'].includes(item.kind))return;
+       const token=crypto.randomUUID();dragToken.current={id:item.id,token};props.armNativeDrop(token,item.id);
+      }}
       onDragStart={e=>{
-       if(['primitive','brush'].includes(item.kind)&&!item.error)e.dataTransfer.setData('application/x-stratum-primitive',item.id);
+       if(['primitive','brush','material'].includes(item.kind)&&!item.error&&!item.missing){
+        e.dataTransfer.setData(item.kind==='material'?'application/x-stratum-material':'application/x-stratum-primitive',item.id);
+        if(props.armNativeDrop){
+         const prepared=dragToken.current?.id===item.id?dragToken.current.token:undefined;
+         const token=prepared??crypto.randomUUID();
+         e.dataTransfer.setData('text/plain','stratum-viewport:'+token);
+         e.dataTransfer.effectAllowed='copyMove';
+         if(!prepared)props.armNativeDrop(token,item.id);
+        }
+       }
        if(item.root==='project'){
         const paths=(ids.includes(item.id)?active:[item]).filter(i=>i.root==='project'&&!i.missing).map(i=>i.path);
         e.dataTransfer.setData('application/x-stratum-asset-paths',JSON.stringify(paths));
        }
       }}
+      onDragEnd={()=>{dragToken.current=undefined;}}
       onContextMenu={e=>{e.preventDefault();e.stopPropagation();if(!ids.includes(item.id))setIds([item.id]);setMenu({id:item.id,x:Math.min(e.clientX,innerWidth-220),y:Math.min(e.clientY,innerHeight-265)})}}>
-      <div className="thumb">{thumbs[thumbnailKey(item)]?<img src={thumbs[thumbnailKey(item)]} alt=""/>:<Icon name={glyph(item.kind)} size={32}/>}</div>
-      <span>{item.name}</span><small>{item.missing?'Missing':item.error?'Invalid metadata':item.kind}</small>
+      <div className="thumb">{thumbs[thumbnailKey(item)]?<img src={thumbs[thumbnailKey(item)]} alt="" draggable={false}/>:item.material&&!item.error?<div className="material-swatch" style={{background:materialSwatch(item.material)}} title="Tint swatch"/>:<Icon name={glyph(item.kind)} size={32}/>}</div>
+      <span>{item.name}</span><small>{item.missing?'Missing':item.error?'Invalid metadata':item.texture?`${item.texture.width} × ${item.texture.height}`:item.kind}</small>
      </button>)}
      {!visible.length&&<div className="no-results">No assets in this view</div>}
      {visible.length>limit&&<button className="tool" onClick={()=>setLimit(n=>n+80)}>Show more</button>}
@@ -151,14 +176,19 @@ export function ContentBrowser(props:Props){
    </div>
   </div>
   <div className="panelstatus">{visible.length} assets{ids.length>0?' · '+ids.length+' selected':''}</div>
-  {menu&&<div className="context-menu" style={{left:menu.x,top:menu.y}} onClick={e=>e.stopPropagation()}>
+  {menu&&<div className="context-menu" style={{left:menu.x,top:menu.y,maxHeight:Math.max(80,innerHeight-menu.y-8),overflowY:"auto"}} onClick={e=>e.stopPropagation()}>
    {shownMenu&&!shownMenu.missing&&<><button onClick={()=>{open(shownMenu);setMenu(undefined)}}>Open</button>
     {shownMenu.root!=='engine'&&<button onClick={()=>void action('reveal',{id:shownMenu.id})}>Show in Explorer</button>}
-    {['primitive','brush'].includes(shownMenu.kind)&&props.selected&&<button onClick={()=>void action('assign',{id:shownMenu.id,entity:props.selected})}>Assign to Selected Entity</button>}</>}
+    {['primitive','brush','material'].includes(shownMenu.kind)&&!shownMenu.error&&props.selected&&<button onClick={()=>void action('assign',{id:shownMenu.id,entity:props.selected})}>Assign to Selected Entity</button>}</>}
    {writable&&shownMenu&&<>{ids.length===1&&<button onClick={()=>dialog('Rename Asset',shownMenu.name,name=>void action('rename',{name,path:shownMenu.path}))}>Rename</button>}
+    {ids.length===1&&shownMenu.kind==='texture'&&!shownMenu.error&&<button onClick={()=>void action('reimportTexture',{id:shownMenu.id})}>Reimport Texture</button>}
+    {ids.length===1&&shownMenu.kind==='material'&&!shownMenu.error&&<button onClick={()=>void action('exportMaterialX',{id:shownMenu.id})}>Export MaterialX</button>}
     {(['copy','move'] as const).map(op=><button key={op} onClick={()=>{setClipboard({paths:active.map(a=>a.path),action:op});setMenu(undefined)}}>{op==='copy'?'Copy':'Cut'}</button>)}
     <button onClick={()=>void action('trash',{paths:active.map(a=>a.path)})}>Move to Trash</button></>}
    {location.root==='project'&&<><button onClick={createFolder}>New Folder</button>
+    <button onClick={()=>void action('importTexture',{folder:location.folder})}>Import Textures</button>
+    <button onClick={()=>void action('importTexture',{folder:location.folder,linear:true})}>Import Linear Textures</button>
+    <button onClick={()=>{setMenu(undefined);void action('openMaterialEditor',{folder:location.folder})}}>Create Material asset</button>
         <button onClick={()=>dialog('New Brush Asset','Box',name=>void action('brush',{name,primitive:'box',folder:location.folder}))}>Create Brush asset</button>
     {clipboard&&<button onClick={()=>void action(clipboard.action,{paths:clipboard.paths,folder:location.folder})}>Paste</button>}
     {['cube','sphere','plane'].map(primitive=><button key={primitive}

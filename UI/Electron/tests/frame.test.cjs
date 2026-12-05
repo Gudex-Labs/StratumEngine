@@ -1,5 +1,5 @@
 'use strict';
-const {test}=require('node:test');const assert=require('node:assert/strict');const {FrameParser}=require('../desktop/frame-parser.cjs');const {Bridge}=require('../desktop/bridge.cjs');
+const {test}=require('node:test');const assert=require('node:assert/strict');const {FrameParser}=require('./diagnostic-frame-parser.cjs');const {Bridge}=require('./diagnostic-bridge.cjs');
 const h={id:7,width:16,height:16,stats:{frames:1}};
 const pixels=Buffer.from(Array.from({length:1024},(_,i)=>i%256));
 const packet=Buffer.concat([Buffer.from('log Привет\nSTRATUM_FRAME '+JSON.stringify(h)+'\n'),pixels,Buffer.from('after\n')]);

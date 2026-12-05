@@ -41,7 +41,7 @@ footer{height:2.6em;flex:none;display:flex;align-items:center;gap:.4em;backgroun
 .titlebar.menu-open .title-drag,.titlebar.menu-open .brand{app-region:no-drag;-webkit-app-region:no-drag}
 
 /* Stage 06: compact viewport options, no workspace redesign. */
-.viewport-settings{position:relative;flex:none;z-index:8}.viewport-settings-pop{position:absolute;top:calc(100% + 5px);left:0;width:230px;max-width:calc(100vw - 24px);padding:10px;display:flex;flex-direction:column;gap:9px;background:#262626;border:1px solid #494949;border-radius:4px;box-shadow:0 8px 24px #0008;color:#dedede;app-region:no-drag;-webkit-app-region:no-drag}.viewport-settings-pop strong{font-size:1em}.viewport-settings-pop label{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.viewport-settings-pop input[type=range]{width:100%;accent-color:#167ed1}.viewport-settings-pop input[type=checkbox]{accent-color:#167ed1}.viewport-settings-pop select{max-width:100px}.viewport-settings-pop small{color:#aaa;line-height:1.4}.viewport-settings-pop .tool{justify-content:center}.live-controls .viewport-settings-pop .tool{height:2em}.viewport-settings-pop select{background:#191919;color:#ddd;border:1px solid #444;border-radius:3px;padding:3px}.viewport-settings-pop input{margin:0}
+.viewport-settings{position:relative;flex:none;z-index:8}.viewport-settings-pop{position:absolute;top:calc(100% + 5px);left:0;width:230px;max-width:calc(100vw - 24px);max-height:calc(100vh - 145px);overflow-y:auto;padding:10px;display:flex;flex-direction:column;gap:9px;background:#262626;border:1px solid #494949;border-radius:4px;box-shadow:0 8px 24px #0008;color:#dedede;app-region:no-drag;-webkit-app-region:no-drag}.viewport-settings-pop strong{font-size:1em}.viewport-settings-pop label{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.viewport-settings-pop input[type=range]{width:100%;accent-color:#167ed1}.viewport-settings-pop input[type=checkbox]{accent-color:#167ed1}.viewport-settings-pop select{max-width:100px}.viewport-settings-pop small{color:#aaa;line-height:1.4}.viewport-settings-pop .tool{justify-content:center}.live-controls .viewport-settings-pop .tool{height:2em}.viewport-settings-pop select{background:#191919;color:#ddd;border:1px solid #444;border-radius:3px;padding:3px}.viewport-settings-pop input{margin:0}
 .gizmo-layer{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .gizmo-hit{pointer-events:stroke;cursor:crosshair}
 .gizmo-tools{display:flex;align-items:center;gap:2px;min-width:0}
@@ -74,3 +74,22 @@ footer{height:2.6em;flex:none;display:flex;align-items:center;gap:.4em;backgroun
 .geometry-panel .xyz input{width:100%}
 .geometry-panel .prop>select,.geometry-panel .prop>input{width:100%}
 .brush-outline{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.hwnd-editor{background:transparent;--hwnd-surround:polygon(evenodd,0 0,100% 0,100% 100%,0 100%,0 0,var(--hwnd-left) var(--hwnd-top),var(--hwnd-right) var(--hwnd-top),var(--hwnd-right) var(--hwnd-bottom),var(--hwnd-left) var(--hwnd-bottom),var(--hwnd-left) var(--hwnd-top))}
+.hwnd-editor .app{isolation:isolate}
+.hwnd-editor .app,.hwnd-editor .workspace,.hwnd-editor .viewport-panel,.hwnd-editor .live-viewport{background:transparent}
+.hwnd-editor .app::before{content:'';position:fixed;inset:0;background:#101010;clip-path:var(--hwnd-surround);z-index:-1;pointer-events:none}
+.hwnd-editor .overlay,.hwnd-editor .pm-settings-overlay{background:transparent}
+.hwnd-editor .overlay::before,.hwnd-editor .pm-settings-overlay::before{content:'';position:absolute;inset:0;background:#0008;clip-path:var(--hwnd-surround);pointer-events:none}
+.hwnd-editor .overlay>.dialog,.hwnd-editor .pm-settings-overlay>.pm-settings{position:relative}
+
+.number-field input[aria-invalid="true"]{border-color:#b66660}
+
+/* Stage 10.1.14 — viewport only; native surface follows ResizeObserver. */
+.live-controls{height:auto;min-height:2.45em;flex-wrap:wrap;row-gap:3px;padding-block:4px;align-content:center;-webkit-app-region:no-drag;app-region:no-drag}
+.live-controls .gizmo-tools{flex-wrap:wrap;max-width:100%;flex:none}
+.live-controls .selecttool{flex:none}.live-controls .spacer{min-width:0;flex:1 0 0}
+.viewport-diagnostics{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:5px 7px;margin:0;font-size:.88em;line-height:1.4}.viewport-diagnostics dt{color:#aaa}.viewport-diagnostics dd{margin:0;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+
+/* Stage 11: use existing dialog and content browser tokens. */
+.material-form{display:grid;gap:12px;padding:12px;min-width:0}.material-form label{display:grid;gap:4px;min-width:0}.material-form input,.material-form select{min-width:0;width:100%;box-sizing:border-box}.material-tint{display:grid;grid-template-columns:1.15fr repeat(3,1fr);gap:8px;align-items:end}.material-tint input[type=color]{height:26px;padding:1px}.material-form small{line-height:1.4;opacity:.8}.material-swatch{width:38px;height:38px;border:1px solid #ffffff30;border-radius:4px;box-shadow:0 1px 5px #0005}
+.material-form{overflow:auto}.assetlist .material-swatch{width:1.5em;height:1.5em}.assetgrid .material-swatch{max-height:85%;max-width:85%;aspect-ratio:1/1}

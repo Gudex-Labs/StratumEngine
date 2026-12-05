@@ -20,7 +20,7 @@
 Stratum Engine is a Windows x64 game engine built around a small Core and versioned native modules. The current milestone is **Stage 10 — Brushes and CSG**. The Electron workspace edits a native world with hierarchy, component properties, viewport picking, transform gizmos, asset management and editable Brush geometry. Level files retain brush operands and their editing history. The separate Brush Workshop project demonstrates native Boolean construction.
 ## Quick start
 
-Requires Windows 10/11 x64, Visual Studio 2022 or Build Tools with Desktop development with C++ (v143 and Windows SDK), CMake 3.25+, PowerShell, Node.js 22.13+ with npm, and a GPU driver supporting OpenGL 4.5 Core.
+Requires Windows 10/11 x64, Visual Studio 2022 or Build Tools with Desktop development with C++ (v143 and Windows SDK), CMake 3.28+, PowerShell, Node.js 22.13+ with npm, and a GPU driver supporting OpenGL 4.5 Core. See [third-party dependencies](docs/THIRD_PARTY_DEPENDENCIES.md) for the native shader and image libraries.
 
 ```powershell
 git clone https://github.com/Gudex-Labs/StratumEngine.git

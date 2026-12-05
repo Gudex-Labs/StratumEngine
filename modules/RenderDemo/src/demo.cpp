@@ -1,4 +1,5 @@
 #include "primitives.hpp"
+#include "preview_materials.hpp"
 #include <stratum/core/module_sdk.hpp>
 #include <stratum/render_demo.h>
 #include <stratum/render_demo_inspect.h>
@@ -8,7 +9,18 @@
 #include <stratum/render_demo_viewport.h>
 #include <stratum/world.h>
 #include <stratum/world_brush.h>
+#include <stratum/world_brush_surface.h>
+#include <stratum/world_texture.h>
+#include <stratum/world_material_link.h>
+#include <stratum/material_asset_service.h>
+#include <optional>
+#include <stratum/texture_asset.h>
+#include <map>
+#include <set>
 #include <stratum/render_demo_preview.h>
+#include <stratum/graphics.h>
+#include <stratum/graph_program.h>
+#include <stratum/editor_grid_policy.hpp>
 
 #include <algorithm>
 #include <string>
@@ -27,15 +39,27 @@ struct BrushDraw {
     StratumRenderHandle vertex{},index{},mesh{};
     uint64_t serial{};
 };
+struct SurfaceDraw {BrushDraw mesh;uint32_t material{};std::array<float,4> tint{};};
 struct Demo {
     explicit Demo(const StratumHostApi* api):host(api),thread(std::this_thread::get_id()){}
     const StratumHostApi* host;
     std::thread::id thread;
-    StratumRenderHandle target{},thumbnail{};
+    StratumRenderHandle target{},thumbnail{},materialThumbnail{};
     uint32_t width{},height{};
     std::vector<DrawItem> base,stress;
     std::array<StratumRenderHandle,4> meshes{};
+    std::array<StratumRenderHandle,STRATUM_PREVIEW_COUNT> preview_textures{};
+    StratumRenderHandle preview_program{};
     BrushDraw brush;
+    std::vector<SurfaceDraw> surfaces;
+    uint64_t surfaceSerial{};
+    uint64_t textureRevision{},materialRevision{};
+    std::map<std::string,std::optional<StratumMaterialValue>> linkedMaterials;
+    std::map<std::string,std::string> linkedGraphs;
+    std::set<std::string> graphFailures,graphCapacityWarnings;
+    std::map<std::string,StratumRenderHandle> externalTextures;
+    uint64_t externalTextureBytes{};
+    StratumRenderHandle missingTexture{};
 };
 
 void require(StratumResult result,const char* label) {
@@ -43,11 +67,11 @@ void require(StratumResult result,const char* label) {
 }
 StratumService renderer(Demo& self) {
     StratumService s{};s.size=sizeof(s);
-    require(self.host->query_service(self.host->context,STRATUM_RENDERER_ID,1,&s),"Query Renderer");
-    if(s.functions_size!=sizeof(StratumRendererFunctions)) throw std::runtime_error("Renderer v1 table size");
+    require(self.host->query_service(self.host->context,STRATUM_GRAPHICS_ID,STRATUM_GRAPHICS_VERSION,&s),"Query Renderer");
+    if(!s.functions||!s.context||s.version!=STRATUM_GRAPHICS_VERSION||s.functions_size!=sizeof(StratumGraphicsFunctions)) throw std::runtime_error("Graphics v1 table size");
     return s;
 }
-StratumRenderHandle upload(const StratumRendererFunctions& r,void* ctx,const Geometry& data,bool lines=false) {
+StratumRenderHandle upload(const StratumGraphicsFunctions& r,void* ctx,const Geometry& data,bool lines=false) {
     StratumRenderHandle vb{},ib{},mesh{};
     const StratumBufferDesc vd{sizeof(vd),STRATUM_VERTEX_BUFFER,0,data.vertices.size()*sizeof(Vertex),
                                data.vertices.data()};
@@ -63,7 +87,7 @@ StratumRenderHandle upload(const StratumRendererFunctions& r,void* ctx,const Geo
     require(r.mesh(ctx,&md,&mesh),"Create demo mesh");
     return mesh;
 }
-StratumRenderHandle pattern(const StratumRendererFunctions& r,void* ctx,bool stripes) {
+StratumRenderHandle pattern(const StratumGraphicsFunctions& r,void* ctx,bool stripes) {
     constexpr uint32_t dim=64;
     std::array<uint8_t,dim*dim*4> pixels{};
     for(uint32_t y=0;y<dim;++y) for(uint32_t x=0;x<dim;++x){
@@ -81,17 +105,17 @@ StratumRenderHandle pattern(const StratumRendererFunctions& r,void* ctx,bool str
     require(r.texture(ctx,&d,&out),"Create demo albedo");
     return out;
 }
-void release_brush(const StratumRendererFunctions& r,void* context,BrushDraw& mesh) noexcept {
+void release_brush(const StratumGraphicsFunctions& r,void* context,BrushDraw& mesh) noexcept {
     if(mesh.mesh)(void)r.destroy(context,mesh.mesh);
     if(mesh.index)(void)r.destroy(context,mesh.index);
     if(mesh.vertex)(void)r.destroy(context,mesh.vertex);
     mesh={};
 }
 struct BrushUpload {
-    const StratumRendererFunctions& renderer;
+    const StratumGraphicsFunctions& renderer;
     void* context;
     BrushDraw& cached;
-    float grid_step{50};
+    float grid_step{1};
 };
 StratumResult STRATUM_CALL upload_brush(void* ptr,const StratumWorldBrushMesh* incoming) noexcept {
     auto& self=*static_cast<BrushUpload*>(ptr);
@@ -117,26 +141,110 @@ StratumResult STRATUM_CALL upload_brush(void* ptr,const StratumWorldBrushMesh* i
     return STRATUM_OK;
 }
 
-Mat4 adaptive_grid(Vec3 eye,Vec3 look,float vertical,float fov,bool ortho,uint32_t h,float step) {
-    const auto outward=TryNormalize(eye-look);
-    const float field=ortho?vertical:Length(eye-look)*std::tan(DegreesToRadians(fov/2));
-    const auto desired=2*field*14/static_cast<float>(h);
-    while(step<desired&&step<10000)step*=2;
-    Vec3 x=Forward,y=Left;
-    if(ortho&&outward) {
-        if(std::abs(outward->x)>0.9999f){x=Left;y=Up;}
-        else if(std::abs(outward->y)>0.9999f){x=Forward;y=Up;}
-    }
-    const auto aligned=[&](Vec3 axis){return std::round(Dot(axis,look)/step)*step;};
-    const Vec3 center=x*aligned(x)+y*aligned(y),z=Cross(x,y);
-    const auto rotation=Mat3({x.x,x.y,x.z,y.x,y.y,y.z,z.x,z.y,z.z});
-    return Translation(center)*FromLinear(rotation)*Scale({step/50,step/50,step/50});
+void release_surfaces(const StratumGraphicsFunctions& r,void* context,std::vector<SurfaceDraw>& meshes) noexcept {
+    for(auto& item:meshes)release_brush(r,context,item.mesh);meshes.clear();
 }
+struct SurfaceUpload {const StratumGraphicsFunctions& r;void* context;Demo& demo;float gridStep{1};};
+StratumResult STRATUM_CALL upload_surfaces(void* raw,uint64_t serial,float grid,const StratumBrushSurfaceBatch* batches,uint32_t count) noexcept {
+    auto& s=*static_cast<SurfaceUpload*>(raw);s.gridStep=grid;
+    if(s.demo.surfaceSerial==serial)return STRATUM_OK;
+    if(count>128||(count&&!batches))return STRATUM_INVALID;
+    std::vector<SurfaceDraw> candidate;
+    try {
+        candidate.resize(count);
+        for(uint32_t i=0;i<count;++i){
+            const auto& b=batches[i];auto& item=candidate[i];
+            if(b.material>=STRATUM_PREVIEW_COUNT||!b.vertex_count||!b.index_count){release_surfaces(s.r,s.context,candidate);return STRATUM_INVALID;}
+            item.material=b.material;std::copy_n(b.tint,4,item.tint.begin());
+            const StratumWorldBrushMesh mesh{b.vertices,b.indices,b.vertex_count,b.index_count,b.stride,serial,grid};
+            BrushUpload uploader{s.r,s.context,item.mesh};
+            const auto result=upload_brush(&uploader,&mesh);
+            if(result!=STRATUM_OK){release_surfaces(s.r,s.context,candidate);return result;}
+        }
+    }catch(...){release_surfaces(s.r,s.context,candidate);return STRATUM_FAILED;}
+    release_surfaces(s.r,s.context,s.demo.surfaces);s.demo.surfaces=std::move(candidate);s.demo.surfaceSerial=serial;
+    return STRATUM_OK;
+}
+
+// External albedos share the native Graphics v1 upload path on both backends.
+// At most eight unique imported textures per frame keeps the current Vulkan
+// 16-layer array within budget including built-ins and the missing-texture marker.
+struct ExternalTextures {
+    Demo& self;const StratumGraphicsFunctions& r;void* ctx;
+    StratumService service{sizeof(StratumService)};
+    const StratumTextureAssetFunctions* api{};
+    std::set<std::string> used;
+    StratumService images{sizeof(images)};
+    const StratumTextureImageFunctions* imageApi{};
+    ExternalTextures(Demo& d,const StratumGraphicsFunctions& graphics,void* context):self(d),r(graphics),ctx(context){
+        if(d.host->query_service(d.host->context,STRATUM_TEXTURE_ASSET_ID,1,&service)==STRATUM_OK&&service.functions_size==sizeof(StratumTextureAssetFunctions))api=static_cast<const StratumTextureAssetFunctions*>(service.functions);
+        if(d.host->query_service(d.host->context,STRATUM_TEXTURE_ASSET_ID,STRATUM_TEXTURE_IMAGE_VERSION,&images)==STRATUM_OK&&images.functions_size==sizeof(StratumTextureImageFunctions))imageApi=static_cast<const StratumTextureImageFunctions*>(images.functions);
+        const auto revision=imageApi?imageApi->revision(images.context):(api?api->revision(service.context):0);
+        if(revision!=d.textureRevision||d.externalTextures.size()>24){
+            for(const auto& [id,handle]:d.externalTextures)if(handle)(void)r.destroy(ctx,handle);
+            d.externalTextures.clear();d.externalTextureBytes=0;d.textureRevision=revision;
+        }
+    }
+    StratumRenderHandle fallback(){
+        if(!self.missingTexture){
+            std::array<uint8_t,16> px{255,0,255,255,0,0,0,255,0,0,0,255,255,0,255,255};
+            const StratumTextureDesc desc{sizeof(desc),2,2,8,STRATUM_SRGBA8,1,1,1,px.size(),px.data()};
+            require(r.texture(ctx,&desc,&self.missingTexture),"Upload missing albedo");
+        }return self.missingTexture;
+    }
+    StratumRenderHandle get(const std::string& id){
+        if(id.empty())return 0;
+        // A missing service is a module-contract failure, not a missing asset.
+        // Never let a diagnostic checkerboard masquerade as a successful import.
+        if(!api&&!imageApi)throw std::runtime_error("Texture asset service unavailable (check RenderDemo module dependency)");
+        if(!used.contains(id)&&used.size()>=8)return fallback();
+        used.insert(id);
+        if(auto it=self.externalTextures.find(id);it!=self.externalTextures.end())return it->second?it->second:fallback();
+        struct Upload{const StratumGraphicsFunctions& r;void* ctx;uint64_t budget;StratumRenderHandle handle{};uint64_t bytes{};};
+        constexpr uint64_t budget=512ull*1024*1024;
+        Upload upload{r,ctx,budget-std::min(budget,self.externalTextureBytes)};
+        const auto uploadImage=[](void* raw,const StratumTextureImage* image) noexcept -> StratumResult{
+            if(!image||!image->pixels)return STRATUM_INVALID;
+            auto& u=*static_cast<Upload*>(raw);
+            uint32_t format;
+            switch(image->format){
+            case STRATUM_TEXTURE_SRGBA8:format=STRATUM_SRGBA8;break;
+            case STRATUM_TEXTURE_LINEAR_RGBA8:format=STRATUM_RGBA8;break;
+            case STRATUM_TEXTURE_LINEAR_RGBA16F:format=STRATUM_RGBA16F;break;
+            default:return STRATUM_INVALID;
+            }
+            // A 2D mip chain with one narrow axis can approach twice the base level size.
+            uint64_t pixels=0;
+            for(auto w=image->width,h=image->height;w&&h;w=std::max(1u,w/2),h=std::max(1u,h/2)){
+                pixels+=uint64_t(w)*h;
+                if(w==1&&h==1)break;
+            }
+            const uint32_t pixelSize=format==STRATUM_RGBA16F?8:4;
+            u.bytes=pixels*pixelSize;
+            if(u.bytes>u.budget)return STRATUM_INVALID;
+            const StratumTextureDesc d{sizeof(d),image->width,image->height,image->width*pixelSize,format,1,1,1,image->byte_count,image->pixels};
+            return u.r.texture(u.ctx,&d,&u.handle);
+        };
+        const auto cb=[](void* raw,const uint8_t* pixels,uint32_t size) noexcept -> StratumResult{
+            if(!pixels||size!=STRATUM_TEXTURE_BYTES)return STRATUM_INVALID;
+            auto& u=*static_cast<Upload*>(raw);const StratumTextureDesc d{sizeof(d),STRATUM_TEXTURE_SIDE,STRATUM_TEXTURE_SIDE,STRATUM_TEXTURE_SIDE*4,STRATUM_SRGBA8,1,1,1,size,pixels};
+            u.bytes=(uint64_t(size)*4-4)/3;
+            return u.r.texture(u.ctx,&d,&u.handle);
+        };
+        auto status=imageApi?imageApi->get(images.context,id.c_str(),uploadImage,&upload):STRATUM_INVALID;
+        if(status==STRATUM_INVALID&&api)status=api->get(service.context,id.c_str(),cb,&upload);
+        if(status!=STRATUM_OK&&upload.handle){(void)r.destroy(ctx,upload.handle);upload.handle=0;}
+        if(status!=STRATUM_NOT_FOUND)require(status,"Resolve/upload imported albedo");
+        if(status==STRATUM_OK&&!upload.handle)throw std::runtime_error("Texture service returned success without a GPU resource");
+        if(upload.handle)self.externalTextureBytes+=upload.bytes;
+        self.externalTextures.emplace(id,upload.handle);return upload.handle?upload.handle:fallback();
+    }
+};
 StratumResult render_frame(void* ptr,const StratumDemoFrame* d,const StratumDemoCamera* camera,StratumRenderHandle* target,const StratumDemoViewport* viewport=nullptr) noexcept {
     auto& self=*static_cast<Demo*>(ptr);
     if(self.thread!=std::this_thread::get_id()) return STRATUM_WRONG_STATE;
     if(!d || d->size!=sizeof(*d) || !target || !d->width || !d->height ||
-       d->mode<STRATUM_LIT || d->mode>STRATUM_WIREFRAME || d->orthographic>1 || d->stress>1)
+       d->mode<STRATUM_LIT || d->mode>STRATUM_DEPTH || d->orthographic>1 || d->stress>1)
         return STRATUM_INVALID;
     if(camera && (camera->size!=sizeof(*camera) || !std::isfinite(camera->ortho_half_height) ||
        camera->ortho_half_height<5 || camera->ortho_half_height>5000)) return STRATUM_INVALID;
@@ -153,7 +261,7 @@ StratumResult render_frame(void* ptr,const StratumDemoFrame* d,const StratumDemo
     if(!view||!projection) return STRATUM_INVALID;
     return guard(self.host,[&]() -> StratumResult {
         const auto s=renderer(self);
-        const auto& r=*static_cast<const StratumRendererFunctions*>(s.functions);
+        const auto& r=*static_cast<const StratumGraphicsFunctions*>(s.functions);
         if(!self.target) require(r.target(s.context,d->width,d->height,&self.target),"Create demo target");
         else if(d->width!=self.width || d->height!=self.height)
             require(r.resize(s.context,self.target,d->width,d->height),"Resize demo target");
@@ -181,41 +289,160 @@ StratumResult render_frame(void* ptr,const StratumDemoFrame* d,const StratumDemo
             }
         }
         BrushUpload brushes{r,s.context,self.brush};
-        if(viewport&&!use_world&&self.brush.mesh)release_brush(r,s.context,self.brush);
-        if(use_world) {
+        if(!use_world){if(self.brush.mesh)release_brush(r,s.context,self.brush);release_surfaces(r,s.context,self.surfaces);self.surfaceSerial=0;}
+        if(use_world){
+            StratumService service{sizeof(service)};
+            const auto status=self.host->query_service(self.host->context,STRATUM_WORLD_BRUSH_SURFACE_ID,1,&service);
+            if(status==STRATUM_OK){
+                if(service.functions_size!=sizeof(StratumBrushSurfaceFunctions))throw std::runtime_error("Brush surface ABI mismatch");
+                SurfaceUpload uploader{r,s.context,self};
+                require(static_cast<const StratumBrushSurfaceFunctions*>(service.functions)->batches(service.context,upload_surfaces,&uploader),"Prepare brush surface batches");
+                brushes.grid_step=uploader.gridStep;
+            } else {require(status==STRATUM_NOT_FOUND?STRATUM_OK:status,"Brush surface service");release_surfaces(r,s.context,self.surfaces);self.surfaceSerial=0;}
+        }
+        if(use_world&&self.surfaces.empty()) {
             StratumService service{sizeof(service)};
             require(self.host->query_service(self.host->context,STRATUM_WORLD_BRUSH_ID,1,&service),"Brush mesh service");
             if(service.functions_size!=sizeof(StratumWorldBrushFunctions))throw std::runtime_error("Brush mesh ABI mismatch");
             const auto& api=*static_cast<const StratumWorldBrushFunctions*>(service.functions);
             require(api.mesh(service.context,upload_brush,&brushes),"Prepare world brush mesh");
-        }
-        const auto grid_model=use_world?adaptive_grid(eye,look,vertical,viewport->fov_degrees,d->orthographic!=0,d->height,brushes.grid_step):Mat4::Identity();
-        require(r.begin(s.context,&f),"Demo begin");
+        } else if(use_world&&self.brush.mesh)release_brush(r,s.context,self.brush);
+        // Viewport frames use a native, world-anchored procedural grid. The old
+        // finite mesh remains only in the original demonstration service.
+        const bool showGrid=viewport&&viewport->show_grid;
+        std::vector<StratumDraw> draws;
+        draws.reserve(world_draws.size()+self.base.size()+1);
         for(const auto& item:d->stress?self.stress:self.base){
-            if((viewport && !viewport->show_grid && item.grid)||(use_world&&!item.grid)) continue;
+            if((viewport&&item.grid)||(use_world&&!item.grid)) continue;
             Vec4 tint=item.tint;
             if(d->mode==STRATUM_WIREFRAME && item.texture) tint={0.79f,0.86f,0.92f,1};
             StratumDraw draw{sizeof(draw),item.grid?static_cast<uint32_t>(STRATUM_UNLIT):d->mode,item.mesh,
                 d->mode==STRATUM_WIREFRAME?0:item.texture,0,{},
                 {tint.x,tint.y,tint.z,tint.w},0.16f,36};
-            std::copy_n((item.grid&&use_world?grid_model:item.transform).data(),16,draw.model);
-            require(r.draw(s.context,&draw),"Demo draw");
+            std::copy_n(item.transform.data(),16,draw.model);
+            draws.push_back(draw);
         }
+        StratumService materials{sizeof(materials)};
+        const StratumWorldPreviewMaterialFunctions* materialApi=nullptr;
+        if(use_world){require(self.host->query_service(self.host->context,STRATUM_WORLD_PREVIEW_MATERIAL_ID,STRATUM_WORLD_PREVIEW_MATERIAL_VERSION,&materials),"World preview materials");
+            if(materials.functions_size!=sizeof(StratumWorldPreviewMaterialFunctions))throw std::runtime_error("Preview material ABI mismatch");
+            materialApi=static_cast<const StratumWorldPreviewMaterialFunctions*>(materials.functions);}
+        StratumService textureRefs{sizeof(textureRefs)};
+        const StratumWorldTextureFunctions* textureApi=nullptr;
+        if(use_world&&self.host->query_service(self.host->context,STRATUM_WORLD_TEXTURE_ID,1,&textureRefs)==STRATUM_OK&&textureRefs.functions_size==sizeof(StratumWorldTextureFunctions))textureApi=static_cast<const StratumWorldTextureFunctions*>(textureRefs.functions);
+        ExternalTextures external(self,r,s.context);
+        StratumService linkRefs{sizeof(linkRefs)},linkedAssets{sizeof(linkedAssets)};
+        const StratumWorldMaterialLinkFunctions* links=nullptr;
+        const StratumMaterialAssetFunctions* assetApi=nullptr;
+        if(use_world&&self.host->query_service(self.host->context,STRATUM_WORLD_MATERIAL_LINK_ID,1,&linkRefs)==STRATUM_OK&&linkRefs.functions_size==sizeof(StratumWorldMaterialLinkFunctions))links=static_cast<const StratumWorldMaterialLinkFunctions*>(linkRefs.functions);
+        if(links&&self.host->query_service(self.host->context,STRATUM_MATERIAL_ASSET_SERVICE_ID,1,&linkedAssets)==STRATUM_OK&&linkedAssets.functions_size==sizeof(StratumMaterialAssetFunctions))assetApi=static_cast<const StratumMaterialAssetFunctions*>(linkedAssets.functions);
+        const auto rev=assetApi?assetApi->revision(linkedAssets.context):0;
+        if(rev!=self.materialRevision||self.linkedMaterials.size()>1024){self.linkedMaterials.clear();self.linkedGraphs.clear();self.graphFailures.clear();self.graphCapacityWarnings.clear();self.materialRevision=rev;}
+        StratumService graphPrograms{sizeof(graphPrograms)},graphAssets{sizeof(graphAssets)};
+        const StratumGraphProgramFunctions* programs=nullptr;
+        const StratumMaterialGraphAssetFunctions* graphs=nullptr;
+        // Optional generated graph program service (OpenGL or Vulkan provider).
+        if(self.host->query_service(self.host->context,STRATUM_GRAPH_PROGRAM_ID,1,&graphPrograms)==STRATUM_OK&&graphPrograms.functions_size==sizeof(StratumGraphProgramFunctions)){
+            programs=static_cast<const StratumGraphProgramFunctions*>(graphPrograms.functions);
+            require(programs->begin_batch(graphPrograms.context),"Begin graph program batch");
+            if(assetApi&&self.host->query_service(self.host->context,STRATUM_MATERIAL_GRAPH_ASSET_ID,1,&graphAssets)==STRATUM_OK&&graphAssets.functions_size==sizeof(StratumMaterialGraphAssetFunctions))graphs=static_cast<const StratumMaterialGraphAssetFunctions*>(graphAssets.functions);
+        }
+        auto applyGraph=[&](const char* id,bool missing,bool mapping,StratumDraw& draw){
+            if(!graphs||!programs||!*id||missing||d->mode==STRATUM_WIREFRAME||self.graphFailures.contains(id))return;
+            auto it=self.linkedGraphs.find(id);
+            if(it==self.linkedGraphs.end()){
+                std::string text;
+                const auto receive=[](void* ptr,const char* bytes,uint32_t n) noexcept -> StratumResult {try{if(!bytes||!n||n>STRATUM_GRAPH_PROGRAM_MAX_JSON)return STRATUM_INVALID;static_cast<std::string*>(ptr)->assign(bytes,n);return STRATUM_OK;}catch(...){return STRATUM_FAILED;}};
+                const auto status=graphs->get(graphAssets.context,id,receive,&text);
+                if(status!=STRATUM_OK&&status!=STRATUM_NOT_FOUND)require(status,"Resolve material graph");
+                it=self.linkedGraphs.emplace(id,std::move(text)).first;
+            }
+            if(it->second.empty())return; // legacy material v1
+            StratumRenderHandle handle{};
+            const auto status=programs->get(graphPrograms.context,it->second.data(),static_cast<uint32_t>(it->second.size()),mapping?1u:0u,&handle);
+            if(status!=STRATUM_OK){
+                // Keep the last compatible descriptor visible, never draw with a stale program.
+                if(status==STRATUM_BUSY){
+                    if(self.graphCapacityWarnings.insert(id).second)stratum::sdk::log(self.host,STRATUM_WARN,"Graph cache batch capacity reached; using compatible descriptor for this draw");
+                }else if(self.graphFailures.insert(id).second)stratum::sdk::log(self.host,STRATUM_WARN,"Generated graph unavailable; rendering compatible descriptor until asset refresh");
+                return;
+            }
+            draw.program=handle;std::fill_n(draw.tint,4,1.f);
+        };
+
+        auto resolveLink=[&](const char* id,uint32_t& preset,float* tint,char* texture)->bool {
+            if(!*id)return false;
+            if(!assetApi)throw std::runtime_error("Material asset service unavailable");
+            auto it=self.linkedMaterials.find(id);
+            if(it==self.linkedMaterials.end()){
+                StratumMaterialValue value{};const auto result=assetApi->get(linkedAssets.context,id,&value);
+                if(result!=STRATUM_OK&&result!=STRATUM_NOT_FOUND)require(result,"Resolve linked material");
+                it=self.linkedMaterials.emplace(id,result==STRATUM_OK?std::optional{value}:std::nullopt).first;
+            }
+            if(!it->second){preset=0;std::fill_n(tint,4,1.f);texture[0]=0;return true;}
+            const auto& v=*it->second;preset=v.preset;if(preset>=STRATUM_PREVIEW_COUNT)throw std::runtime_error("Invalid linked material preset");
+            std::copy_n(v.tint,4,tint);std::copy_n(v.texture,64,texture);return false;
+        };
         for(const auto& item:world_draws) {
-            StratumDraw draw{sizeof(draw),d->mode,self.meshes.at(item.primitive),0,0,{}, {},0.16f,36};
+            uint32_t material=0;if(materialApi)require(materialApi->get(materials.context,item.entity,&material),"Get preview material");
+            char textureId[64]{},linkId[64]{};float tint[4];std::copy_n(item.tint,4,tint);
+            if(textureApi)require(textureApi->mesh(textureRefs.context,item.entity,textureId,sizeof(textureId)),"Mesh texture reference");
+            if(links)require(links->mesh(linkRefs.context,item.entity,linkId,sizeof(linkId)),"Mesh material link");
+            const bool missing=resolveLink(linkId,material,tint,textureId);
+            if(material>=STRATUM_PREVIEW_COUNT)throw std::runtime_error("Invalid preview material");
+            if(material&&d->mode!=STRATUM_WIREFRAME&&!self.preview_textures[material]){
+                const auto pixels=preview_pixels(material);
+                const StratumTextureDesc tex{sizeof(tex),previewDimension,previewDimension,previewDimension*4,STRATUM_SRGBA8,1,1,1,pixels.size(),pixels.data()};
+                require(r.texture(s.context,&tex,&self.preview_textures[material]),"Upload original preview albedo");
+            }
+            const auto imported=d->mode!=STRATUM_WIREFRAME?(missing?external.fallback():external.get(textureId)):0;
+            const bool textured=material&&d->mode!=STRATUM_WIREFRAME&&!imported;
+            if(textured&&!self.preview_program)require(r.builtin_program(s.context,STRATUM_BUILTIN_WORLD_ALBEDO,&self.preview_program),"Create world-mapped preview shader");
+            StratumDraw draw{sizeof(draw),d->mode,self.meshes.at(item.primitive),imported?imported:textured?self.preview_textures[material]:0,textured?self.preview_program:0,{}, {},textured?(material==STRATUM_PREVIEW_STEEL?.22f:.035f):.16f,36};
             std::copy_n(item.matrix,16,draw.model);
-            std::copy_n(item.tint,4,draw.tint);
-            require(r.draw(s.context,&draw),"Draw world entity");
+            std::copy_n(tint,4,draw.tint);
+            applyGraph(linkId,missing,textured,draw);
+            draws.push_back(draw);
         }
         if(use_world&&self.brush.mesh) {
             StratumDraw draw{sizeof(draw),d->mode,self.brush.mesh,0,0,{}, {0.65f,0.68f,0.72f,1},0.16f,36};
             const auto identity=Mat4::Identity();
             std::copy_n(identity.data(),16,draw.model);
-            const auto drawn=r.draw(s.context,&draw);
-            if(drawn!=STRATUM_OK) {
-                (void)r.end(s.context,0,0);
-                require(drawn,"Draw CSG geometry");
+            draws.push_back(draw);
+        }
+        if(use_world)for(size_t i=0;i<self.surfaces.size();++i){
+            const auto& item=self.surfaces[i];
+            auto material=item.material;char textureId[64]{},linkId[64]{};auto tint=item.tint;
+            if(textureApi)require(textureApi->surface(textureRefs.context,self.surfaceSerial,static_cast<uint32_t>(i),textureId,sizeof(textureId)),"Brush texture reference");
+            if(links)require(links->surface(linkRefs.context,self.surfaceSerial,static_cast<uint32_t>(i),linkId,sizeof(linkId)),"Brush material link");
+            const bool missing=resolveLink(linkId,material,tint.data(),textureId);
+            const bool textured=material&&d->mode!=STRATUM_WIREFRAME;
+            if(textured&&!self.preview_textures[material]){
+                const auto pixels=preview_pixels(material);
+                const StratumTextureDesc tex{sizeof(tex),previewDimension,previewDimension,previewDimension*4,STRATUM_SRGBA8,1,1,1,pixels.size(),pixels.data()};
+                require(r.texture(s.context,&tex,&self.preview_textures[material]),"Upload brush albedo");
             }
+            const auto imported=d->mode!=STRATUM_WIREFRAME?(missing?external.fallback():external.get(textureId)):0;
+            // program=0: use native mesh UVs, not the mesh-preview triplanar shader.
+            StratumDraw draw{sizeof(draw),d->mode,item.mesh.mesh,imported?imported:textured?self.preview_textures[material]:0,0,{}, {},.16f,36};
+            const auto identity=Mat4::Identity();std::copy_n(identity.data(),16,draw.model);std::copy_n(tint.data(),4,draw.tint);
+            applyGraph(linkId,missing,false,draw);
+            draws.push_back(draw);
+        }
+        const float focus[]{look.x,look.y,look.z};
+        require(r.prepare_lighting(s.context,&f,focus,d->orthographic,draws.data(),static_cast<uint32_t>(draws.size())),"Prepare editor lighting");
+        require(r.begin(s.context,&f),"Demo begin");
+        for(const auto& draw:draws){const auto result=r.draw(s.context,&draw);if(result!=STRATUM_OK){(void)r.end(s.context,0,0);require(result,"Draw scene geometry");}}
+        if(showGrid) {
+            uint32_t plane=0;
+            if(d->orthographic)if(const auto outward=TryNormalize(eye-look)) {
+                if(std::abs(outward->x)>0.9999f)plane=2;
+                else if(std::abs(outward->y)>0.9999f)plane=1;
+            }
+            const StratumEditorGridDisplayDesc grid{{sizeof(StratumEditorGridDisplayDesc),plane,brushes.grid_step,d->orthographic},
+                stratum::grid::renderScale(d->width,d->height,d->display_width,d->display_height)};
+            const auto result=r.grid(s.context,&grid.base);
+            if(result!=STRATUM_OK){(void)r.end(s.context,0,0);require(result,"Draw editor grid");}
         }
         require(r.end(s.context,d->display_width,d->display_height),"Demo end");
         *target=self.target;
@@ -255,25 +482,63 @@ StratumResult object(void* ptr,uint32_t index,StratumDemoObjectInfo* out) noexce
 }
 constexpr StratumDemoInspectFunctions inspect_functions{count,object};
 constexpr StratumRenderDemoFunctions functions{frame};
-StratumResult preview(void* ptr,uint32_t primitive,uint64_t tag,StratumRenderHandle* out) noexcept {
+StratumResult preview_impl(void* ptr,uint32_t primitive,uint32_t material,const float* tint,const char* texture,uint64_t tag,StratumRenderHandle* out,bool materialPreview,const StratumDemoMaterialView* camera=nullptr,const char* graph=nullptr,uint32_t graphSize=0) noexcept {
     auto& self=*static_cast<Demo*>(ptr);
     if(self.thread!=std::this_thread::get_id())return STRATUM_WRONG_STATE;
-    if(!out||primitive<STRATUM_WORLD_CUBE||primitive>STRATUM_WORLD_PLANE)return STRATUM_INVALID;
+    if(!out||primitive<STRATUM_WORLD_CUBE||primitive>STRATUM_WORLD_PLANE||material>=STRATUM_PREVIEW_COUNT||!tint||!texture)return STRATUM_INVALID;
+    for(unsigned i=0;i<4;++i)if(!std::isfinite(tint[i])||tint[i]<0||tint[i]>1)return STRATUM_INVALID;
+    if(camera){
+        if(camera->size!=sizeof(*camera)||!materialPreview)return STRATUM_INVALID;
+        const float v[]{camera->yaw,camera->pitch,camera->distance,camera->pan_x,camera->pan_y,camera->light_yaw,camera->background};
+        for(auto n:v)if(!std::isfinite(n))return STRATUM_INVALID;
+        if(std::abs(camera->yaw)>360||std::abs(camera->pitch)>85||camera->distance<140||camera->distance>900||std::abs(camera->pan_x)>200||std::abs(camera->pan_y)>200||std::abs(camera->light_yaw)>360||camera->background<0||camera->background>0.3f)return STRATUM_INVALID;
+    }
     return guard(self.host,[&]() -> StratumResult {
-        constexpr uint32_t size=96;
+        const uint32_t size=materialPreview?STRATUM_DEMO_MATERIAL_PREVIEW_SIZE:96u;
+        auto& thumbnail=materialPreview?self.materialThumbnail:self.thumbnail;
         const auto service=renderer(self);
-        const auto& r=*static_cast<const StratumRendererFunctions*>(service.functions);
+        const auto& r=*static_cast<const StratumGraphicsFunctions*>(service.functions);
         StratumGpuTime time{};
         while(r.gpu_time(service.context,&time)==STRATUM_OK){}
-        if(!self.thumbnail)require(r.target(service.context,size,size,&self.thumbnail),"Create preview target");
-        const Vec3 eye{-190,-235,185};
-        const auto view=TryLookAtRH(eye,{},Up);
+        if(!thumbnail)require(r.target(service.context,size,size,&thumbnail),"Create preview target");
+        Vec3 eye{-190,-235,185},look{},light{-.4f,-.32f,1.f};
+        float background[]{.025f,.03f,.04f,1.f};
+        if(camera){
+            const float y=DegreesToRadians(camera->yaw),p=DegreesToRadians(camera->pitch),l=DegreesToRadians(camera->light_yaw);
+            const Vec3 radial{std::cos(p)*std::cos(y),std::cos(p)*std::sin(y),std::sin(p)};
+            const Vec3 right{-std::sin(y),std::cos(y),0};
+            const Vec3 up{-std::sin(p)*std::cos(y),-std::sin(p)*std::sin(y),std::cos(p)};
+            look=right*camera->pan_x+up*camera->pan_y;eye=look+radial*camera->distance;
+            light={.51f*std::cos(l),.51f*std::sin(l),1.f};
+            background[0]=background[1]=background[2]=camera->background;
+        }
+        const auto view=TryLookAtRH(eye,look,Up);
         const auto p=TryPerspectiveRH_NO(DegreesToRadians(37.0f),1,5,1200);
         if(!view||!p)return STRATUM_FAILED;
         const auto vp=*p * *view;
-        StratumRenderFrame f{sizeof(f),self.thumbnail,tag,{}, {eye.x,eye.y,eye.z},{-0.4f,-0.32f,1},{0.025f,0.03f,0.04f,1}};
+        StratumRenderFrame f{sizeof(f),thumbnail,tag,{}, {eye.x,eye.y,eye.z},{light.x,light.y,light.z},{background[0],background[1],background[2],background[3]}};
         std::copy_n(vp.data(),16,f.view_projection);
-        StratumDraw draw{sizeof(draw),STRATUM_LIT,self.meshes.at(primitive),0,0,{}, {0.44f,0.66f,0.88f,1},0.16f,32};
+        StratumRenderHandle albedo{},program{};
+        if(materialPreview){
+            if(material&&!self.preview_textures[material]){
+                const auto pixels=preview_pixels(material);
+                const StratumTextureDesc tex{sizeof(tex),previewDimension,previewDimension,previewDimension*4,STRATUM_SRGBA8,1,1,1,pixels.size(),pixels.data()};
+                require(r.texture(service.context,&tex,&self.preview_textures[material]),"Upload material preview albedo");
+            }
+            if(*texture){ExternalTextures external(self,r,service.context);albedo=external.get(texture);}
+            else if(material){albedo=self.preview_textures[material];if(!self.preview_program)require(r.builtin_program(service.context,STRATUM_BUILTIN_WORLD_ALBEDO,&self.preview_program),"Create material preview shader");program=self.preview_program;}
+        }
+        StratumDraw draw{sizeof(draw),STRATUM_LIT,self.meshes.at(primitive),albedo,program,{}, {},material?(material==STRATUM_PREVIEW_STEEL?.22f:.035f):.16f,32};
+        std::copy_n(tint,4,draw.tint);
+        if(graph){
+            StratumService svc{sizeof(svc)};
+            require(self.host->query_service(self.host->context,STRATUM_GRAPH_PROGRAM_ID,1,&svc),"Native graph program service");
+            if(svc.functions_size!=sizeof(StratumGraphProgramFunctions))return STRATUM_FAILED;
+            const auto& api=*static_cast<const StratumGraphProgramFunctions*>(svc.functions);
+            require(api.begin_batch(svc.context),"Begin preview graph batch");
+            require(api.get(svc.context,graph,graphSize,material?1u:0u,&draw.program),"Compile native material graph");
+            std::fill_n(draw.tint,4,1.f);
+        }
         const auto transform=primitive==STRATUM_WORLD_PLANE?Scale({0.11f,0.11f,1}):Mat4::Identity();
         std::copy_n(transform.data(),16,draw.model);
         require(r.begin(service.context,&f),"Begin preview");
@@ -281,16 +546,33 @@ StratumResult preview(void* ptr,uint32_t primitive,uint64_t tag,StratumRenderHan
         const auto ended=r.end(service.context,0,0);
         require(submitted,"Draw preview");
         require(ended,"End preview");
-        *out=self.thumbnail;
+        *out=thumbnail;
         return STRATUM_OK;
     });
 }
+StratumResult preview(void* ptr,uint32_t primitive,uint64_t tag,StratumRenderHandle* out) noexcept {
+    constexpr float tint[]{.44f,.66f,.88f,1};return preview_impl(ptr,primitive,0,tint,"",tag,out,false);
+}
+StratumResult STRATUM_CALL material_preview(void* ptr,uint32_t primitive,uint32_t material,const float* tint,const char* texture,uint64_t tag,StratumRenderHandle* out) noexcept {
+    return preview_impl(ptr,primitive,material,tint,texture,tag,out,true);
+}
+StratumResult STRATUM_CALL material_view(void* ptr,uint32_t primitive,uint32_t material,const float* tint,const char* texture,const StratumDemoMaterialView* view,uint64_t tag,StratumRenderHandle* out) noexcept {
+    if(!view)return STRATUM_INVALID;
+    return preview_impl(ptr,primitive,material,tint,texture,tag,out,true,view);
+}
+StratumResult STRATUM_CALL graph_view(void* ptr,uint32_t primitive,uint32_t material,const float* tint,const char* texture,const StratumDemoMaterialView* view,const char* graph,uint32_t size,uint64_t tag,StratumRenderHandle* out) noexcept {
+    if(!graph||!size||size>STRATUM_GRAPH_PROGRAM_MAX_JSON)return STRATUM_INVALID;
+    return preview_impl(ptr,primitive,material,tint,texture,tag,out,true,view,graph,size);
+}
+constexpr StratumDemoGraphViewFunctions graph_view_api{graph_view};
+constexpr StratumDemoMaterialViewFunctions material_view_api{material_view};
 constexpr StratumDemoPreviewFunctions preview_api{preview};
+constexpr StratumDemoMaterialPreviewFunctions material_preview_api{material_preview};
 StratumResult init(void* ptr) noexcept {
     auto& self=*static_cast<Demo*>(ptr);
     return guard(self.host,[&]() -> StratumResult {
         const auto s=renderer(self);
-        const auto& r=*static_cast<const StratumRendererFunctions*>(s.functions);
+        const auto& r=*static_cast<const StratumGraphicsFunctions*>(s.functions);
         const auto box=upload(r,s.context,cube());
         const auto ball=upload(r,s.context,sphere());
         const auto floor=upload(r,s.context,plane());
@@ -329,7 +611,15 @@ StratumResult init(void* ptr) noexcept {
         const auto view=self.host->register_service(self.host->context,STRATUM_DEMO_VIEWPORT_ID,&viewport,&token);
         if(view!=STRATUM_OK)return view;
         const StratumService preview_service{sizeof(preview_service),1,&preview_api,&self,sizeof(preview_api)};
-        return self.host->register_service(self.host->context,STRATUM_DEMO_PREVIEW_ID,&preview_service,&token);
+        const auto previewRegistered=self.host->register_service(self.host->context,STRATUM_DEMO_PREVIEW_ID,&preview_service,&token);
+        if(previewRegistered!=STRATUM_OK)return previewRegistered;
+        const StratumService material_service{sizeof(material_service),1,&material_preview_api,&self,sizeof(material_preview_api)};
+        const auto materialRegistered=self.host->register_service(self.host->context,STRATUM_DEMO_MATERIAL_PREVIEW_ID,&material_service,&token);
+        if(materialRegistered!=STRATUM_OK)return materialRegistered;
+        const StratumService material_view_service{sizeof(material_view_service),1,&material_view_api,&self,sizeof(material_view_api)};
+        const auto viewRegistered=self.host->register_service(self.host->context,STRATUM_DEMO_MATERIAL_VIEW_ID,&material_view_service,&token);if(viewRegistered!=STRATUM_OK)return viewRegistered;
+        const StratumService graph_service{sizeof(graph_service),1,&graph_view_api,&self,sizeof(graph_view_api)};
+        return self.host->register_service(self.host->context,STRATUM_DEMO_GRAPH_VIEW_ID,&graph_service,&token);
     });
 }
 StratumResult start(void*) noexcept {return STRATUM_OK;}

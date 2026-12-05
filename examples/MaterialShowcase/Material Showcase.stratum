@@ -1,0 +1,10 @@
+{
+  "format": "StratumProject",
+  "schemaVersion": 1,
+  "engineVersion": "0.1.0",
+  "id": "80fb5b56-353e-4238-a42a-53706bd33300",
+  "name": "Material Showcase",
+  "description": "Native material graphs, imported texture and Brush surface examples",
+  "createdAt": "2026-12-05T12:00:00.000Z",
+  "updatedAt": "2026-12-05T12:00:00.000Z"
+}

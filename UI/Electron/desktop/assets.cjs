@@ -1,5 +1,15 @@
 'use strict';
 const path = require('node:path');
+// Native thumbnail is a bounded, bottom-up RGB sample. Construct an actual BMP.
+function textureBmp(rgb){
+  if(typeof rgb!=='string'||rgb.length!==64*64*6||!/^[0-9a-f]+$/.test(rgb))throw new Error('Invalid native texture thumbnail');
+  const pixels=Buffer.from(rgb,'hex'),bmp=Buffer.alloc(54+pixels.length);
+  bmp.write('BM');bmp.writeUInt32LE(bmp.length,2);bmp.writeUInt32LE(54,10);bmp.writeUInt32LE(40,14);
+  bmp.writeInt32LE(64,18);bmp.writeInt32LE(64,22);bmp.writeUInt16LE(1,26);bmp.writeUInt16LE(24,28);bmp.writeUInt32LE(pixels.length,34);
+  for(let i=0;i<pixels.length;i+=3){bmp[54+i]=pixels[i+2];bmp[55+i]=pixels[i+1];bmp[56+i]=pixels[i];}
+  return 'data:image/bmp;base64,'+bmp.toString('base64');
+}
+
 
 class Assets {
   constructor(project,bridge,levels,dialog,win,shell){
@@ -21,8 +31,10 @@ class Assets {
     this.previewBusy=true;
     try{
       const asset=await this.native('resolve',{id});
-      if(asset.kind!=='primitive'||!asset.primitive)return null;
-      const image=await this.bridge.request('thumbnail',{primitive:asset.primitive});
+      let image;
+      if(asset.kind==='texture')image={url:textureBmp(await this.native('textureThumbnail',{id}))};
+      else if(asset.kind==='primitive'&&asset.primitive)image=await this.bridge.request('thumbnail',{primitive:asset.primitive});
+      else return null;
       if(typeof image?.url!=='string'||!image.url.startsWith('data:image/bmp;base64,')||image.url.length>40000)
         throw new Error('Invalid native thumbnail');
       if(this.cache.size>=64)this.cache.delete(this.cache.keys().next().value);
@@ -39,6 +51,33 @@ class Assets {
     if(this.operationBusy)throw new Error('Asset operation in progress');
     this.operationBusy=true;
     try{
+      if(command==='importTexture'||command==='reimportTexture'){
+        // The renderer cannot supply a source path; only a trusted file picker can.
+        const reimport=command==='reimportTexture';
+        if(args.source!==undefined||typeof (reimport?args.id:args.folder)!=='string'||
+           (args.linear!==undefined&&typeof args.linear!=='boolean'))throw new Error('Invalid texture import');
+        const picked=await this.dialog.showOpenDialog(this.win,{
+          title:reimport?'Reimport Texture':'Import Textures',
+          properties:reimport?['openFile']:['openFile','multiSelections'],
+          filters:[{name:'Images',extensions:['png','jpg','jpeg','bmp','tga','dds','hdr']}],
+        });
+        if(picked.canceled||picked.filePaths.length===0)return null;
+        if(picked.filePaths.length>(reimport?1:32))throw new Error('Select up to 32 textures per import');
+        const options=reimport?{id:args.id}:{folder:args.folder};
+        if(args.linear!==undefined)options.linear=args.linear;
+        if(picked.filePaths.length===1){
+          const listing=await this.native(command,{...options,source:path.resolve(picked.filePaths[0])});
+          this.cache.clear();return listing;
+        }
+        const failures=[];
+        let items;
+        for(const file of picked.filePaths){
+          try{items=await this.native(command,{...options,source:path.resolve(file)});}
+          catch(error){failures.push(path.basename(file)+' — '+error.message);}
+        }
+        this.cache.clear();
+        return {items,failures};
+      }
       if(command==='reveal'){
         const {absolute}=await this.native('resolve',{id:args.id});
         if(!absolute||!path.isAbsolute(absolute))throw new Error('Built-in asset has no editable file');
@@ -52,6 +91,12 @@ class Assets {
       }
       if(command==='instantiate'||command==='assign'){
         const asset=await this.native('resolve',{id:args.id});
+        if(asset.kind==='material'){
+          if(command!=='assign')throw new Error('Materials cannot be instantiated as geometry');
+          // Only native validated descriptor values, not caller-provided fields, reach World.
+          const {preset,tint,texture}=asset.material;
+          return this.levels.action('batch',{edits:[{command:'component',args:{id:args.entity,key:'mesh',action:'update',values:{previewMaterial:preset,tint:[...tint,1],texture:texture??"",materialAsset:asset.id}}}]});
+        }
         if(asset.kind==='brush'&&asset.brush){
           const brush={...asset.brush,asset:asset.id};
           if(command==='assign')return this.levels.action('component',{id:args.entity,key:'brush',action:'update',values:brush});
@@ -68,7 +113,12 @@ class Assets {
         }
         return this.levels.action('batch',{edits:[{command:'component',args:{id:args.entity,key:'mesh',action:'update',values}}]});
       }
-      if(!['mkdir','rename','move','copy','trash','primitive','brush'].includes(command))throw new Error('Unknown asset operation');
+      if(command==='material'||command==='updateMaterial'){
+        const listing=await this.native(command,args);
+        this.cache.clear();
+        return listing;
+      }
+      if(!['mkdir','rename','move','copy','trash','primitive','brush','importMaterialX','exportMaterialX'].includes(command))throw new Error('Unknown asset operation');
       const names=args.paths??[args.path];
       if(!Array.isArray(names)||names.length<1||names.length>64)throw new Error('Invalid asset selection');
       if(command==='trash'){
@@ -83,4 +133,4 @@ class Assets {
     }finally{this.operationBusy=false;}
   }
 }
-module.exports={Assets};
+module.exports={Assets,textureBmp};

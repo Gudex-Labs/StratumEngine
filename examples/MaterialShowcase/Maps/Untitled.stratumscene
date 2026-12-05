@@ -1,0 +1,375 @@
+{
+  "entities": [
+    {
+      "active": true,
+      "components": {
+        "brush": {
+          "asset": "",
+          "edits": [],
+          "group": "Geometry",
+          "operation": "add",
+          "order": 0,
+          "primitive": "box",
+          "segments": 12,
+          "size": [
+            420,
+            460,
+            20
+          ]
+        }
+      },
+      "id": 1,
+      "name": "Platform",
+      "parent": 0,
+      "transform": {
+        "position": [
+          0,
+          0,
+          -10
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "active": true,
+      "components": {
+        "mesh": {
+          "asset": "",
+          "materialAsset": "80fb5b56-353e-4238-a42a-53706bd33300:2",
+          "previewMaterial": "none",
+          "primitive": "sphere",
+          "tint": [
+            0.33000001311302185,
+            0.07500000298023224,
+            0.026000000536441803,
+            1
+          ]
+        }
+      },
+      "id": 2,
+      "name": "Matte Terracotta",
+      "parent": 0,
+      "transform": {
+        "position": [
+          -85,
+          -120,
+          62
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "active": true,
+      "components": {
+        "mesh": {
+          "asset": "",
+          "materialAsset": "80fb5b56-353e-4238-a42a-53706bd33300:3",
+          "previewMaterial": "none",
+          "primitive": "sphere",
+          "tint": [
+            0.9100000262260437,
+            0.6299999952316284,
+            0.25,
+            1
+          ]
+        }
+      },
+      "id": 3,
+      "name": "Polished Brass",
+      "parent": 0,
+      "transform": {
+        "position": [
+          -85,
+          0,
+          62
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "active": true,
+      "components": {
+        "mesh": {
+          "asset": "",
+          "materialAsset": "80fb5b56-353e-4238-a42a-53706bd33300:4",
+          "previewMaterial": "none",
+          "primitive": "sphere",
+          "tint": [
+            0.02199999988079071,
+            0.20999999344348907,
+            0.46000000834465027,
+            1
+          ]
+        }
+      },
+      "id": 4,
+      "name": "Glossy Polymer",
+      "parent": 0,
+      "transform": {
+        "position": [
+          -85,
+          120,
+          62
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "active": true,
+      "components": {
+        "mesh": {
+          "asset": "",
+          "materialAsset": "80fb5b56-353e-4238-a42a-53706bd33300:5",
+          "previewMaterial": "none",
+          "primitive": "cube",
+          "tint": [
+            0.03500000014901161,
+            0.02500000037252903,
+            0.03999999910593033,
+            1
+          ]
+        }
+      },
+      "id": 5,
+      "name": "Emissive Ceramic",
+      "parent": 0,
+      "transform": {
+        "position": [
+          78,
+          -90,
+          50
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "active": true,
+      "components": {
+        "brush": {
+          "asset": "",
+          "edits": [],
+          "group": "Geometry",
+          "operation": "add",
+          "order": 0,
+          "primitive": "box",
+          "segments": 12,
+          "size": [
+            115,
+            128,
+            106
+          ],
+          "surfaces": [
+            {
+              "face": 0,
+              "surface": {
+                "materialAsset": "80fb5b56-353e-4238-a42a-53706bd33300:6",
+                "offset": [
+                  0,
+                  0
+                ],
+                "preset": "none",
+                "repeat": [
+                  2,
+                  1
+                ],
+                "rotation": 0,
+                "texture": "80fb5b56-353e-4238-a42a-53706bd33300:1",
+                "tint": [
+                  1,
+                  1,
+                  1
+                ]
+              }
+            },
+            {
+              "face": 1,
+              "surface": {
+                "materialAsset": "80fb5b56-353e-4238-a42a-53706bd33300:6",
+                "offset": [
+                  0,
+                  0
+                ],
+                "preset": "none",
+                "repeat": [
+                  2,
+                  1
+                ],
+                "rotation": 0,
+                "texture": "80fb5b56-353e-4238-a42a-53706bd33300:1",
+                "tint": [
+                  1,
+                  1,
+                  1
+                ]
+              }
+            },
+            {
+              "face": 2,
+              "surface": {
+                "materialAsset": "80fb5b56-353e-4238-a42a-53706bd33300:6",
+                "offset": [
+                  0,
+                  0
+                ],
+                "preset": "none",
+                "repeat": [
+                  2,
+                  1
+                ],
+                "rotation": 0,
+                "texture": "80fb5b56-353e-4238-a42a-53706bd33300:1",
+                "tint": [
+                  1,
+                  1,
+                  1
+                ]
+              }
+            },
+            {
+              "face": 3,
+              "surface": {
+                "materialAsset": "80fb5b56-353e-4238-a42a-53706bd33300:6",
+                "offset": [
+                  0,
+                  0
+                ],
+                "preset": "none",
+                "repeat": [
+                  2,
+                  1
+                ],
+                "rotation": 0,
+                "texture": "80fb5b56-353e-4238-a42a-53706bd33300:1",
+                "tint": [
+                  1,
+                  1,
+                  1
+                ]
+              }
+            },
+            {
+              "face": 4,
+              "surface": {
+                "materialAsset": "80fb5b56-353e-4238-a42a-53706bd33300:6",
+                "offset": [
+                  0,
+                  0
+                ],
+                "preset": "none",
+                "repeat": [
+                  2,
+                  1
+                ],
+                "rotation": 0,
+                "texture": "80fb5b56-353e-4238-a42a-53706bd33300:1",
+                "tint": [
+                  1,
+                  1,
+                  1
+                ]
+              }
+            },
+            {
+              "face": 5,
+              "surface": {
+                "materialAsset": "80fb5b56-353e-4238-a42a-53706bd33300:6",
+                "offset": [
+                  0,
+                  0
+                ],
+                "preset": "none",
+                "repeat": [
+                  2,
+                  1
+                ],
+                "rotation": 0,
+                "texture": "80fb5b56-353e-4238-a42a-53706bd33300:1",
+                "tint": [
+                  1,
+                  1,
+                  1
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "id": 6,
+      "name": "Textured Brick",
+      "parent": 0,
+      "transform": {
+        "position": [
+          78,
+          86,
+          53
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    }
+  ],
+  "format": "StratumScene",
+  "id": "ce462520-d57b-433f-a562-9ac4e94f78e2",
+  "name": "Material Showcase",
+  "nextEntity": 7,
+  "version": 1
+}

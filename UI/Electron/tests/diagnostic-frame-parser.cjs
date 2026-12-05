@@ -1,5 +1,5 @@
 'use strict';
-// Incremental parser: newline-delimited JSON/logs, then exact RGBA length after frame header.
+// Offscreen GPU tests: newline-delimited JSON/logs, then exact RGBA length after frame header.
 class FrameParser {
   constructor(onLine,onFrame){this.onLine=onLine;this.onFrame=onFrame;this.parts=[];this.length=0;this.frame=null;}
   push(chunk){

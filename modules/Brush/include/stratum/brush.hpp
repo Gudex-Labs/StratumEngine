@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stratum/math/math.hpp>
+#include <cstdint>
 #include <span>
 #include <vector>
 
@@ -13,7 +14,7 @@ enum class Primitive {box,wedge,cylinder,cone,sphere,staircase};
 enum class Operation {unite,subtract,intersect};
 enum class Element {face,edge,vertex};
 
-struct Polygon {std::vector<DVec3> points; DVec3 normal{}; double offset{};};
+struct Polygon {std::vector<DVec3> points; DVec3 normal{}; double offset{}; uint32_t owner{},sourceFace{};};
 using Solid=std::vector<Polygon>;
 
 struct Vertex {float position[3],normal[3],uv[2];};
@@ -31,5 +32,6 @@ std::vector<std::pair<size_t,size_t>> edges(const Solid&);
 Bounds bounds(const Solid&);
 double volume(const Solid&);
 bool closed(const Solid&);
-Mesh tessellate(const Solid& solid);
+struct FaceSpan {uint32_t firstVertex,vertexCount,firstIndex,indexCount;};
+Mesh tessellate(const Solid& solid,std::vector<FaceSpan>* spans=nullptr);
 }

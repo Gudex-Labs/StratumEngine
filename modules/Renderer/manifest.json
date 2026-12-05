@@ -4,7 +4,44 @@
   "version": "0.1.0",
   "abi": 1,
   "library": "StratumRenderer.dll",
-  "profiles": ["editor"],
-  "dependencies": [{"id":"stratum.platform.sdl","version":"0.1.0","required":true}],
-  "provides": [{"id":"stratum.renderer","version":1},{"id":"stratum.renderer.viewport_texture","version":1}]
+  "profiles": [
+    "editor"
+  ],
+  "dependencies": [
+    {
+      "id": "stratum.platform.sdl",
+      "version": "0.1.0",
+      "required": true
+    }
+  ],
+  "provides": [
+    {
+      "id": "stratum.renderer",
+      "version": 1
+    },
+    {
+      "id": "stratum.renderer.viewport_texture",
+      "version": 1
+    },
+    {
+      "id": "stratum.renderer.editor_grid",
+      "version": 1
+    },
+    {
+      "id": "stratum.renderer.pipeline",
+      "version": 1
+    },
+    {
+      "id": "stratum.renderer.editor_lighting",
+      "version": 1
+    },
+    {
+      "id": "stratum.graphics",
+      "version": 1
+    },
+    {
+      "id": "stratum.graphics.graph_program",
+      "version": 1
+    }
+  ]
 }

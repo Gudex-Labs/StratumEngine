@@ -16,6 +16,22 @@
     {
       "version": 1,
       "id": "stratum.world.brush"
+    },
+    {
+      "id": "stratum.world.preview_material",
+      "version": 1
+    },
+    {
+      "id": "stratum.world.brush_surface",
+      "version": 1
+    },
+    {
+      "id": "stratum.world.texture",
+      "version": 1
+    },
+    {
+      "id": "stratum.world.material_link",
+      "version": 1
     }
   ]
 }

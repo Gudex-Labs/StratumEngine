@@ -1,4 +1,5 @@
 #include "brush_components.hpp"
+#include <stratum/texture_reference.hpp>
 
 #include <array>
 #include <cmath>
@@ -18,6 +19,28 @@ DVec3 vector(const Json& x,double low,double high) {
     if(!x.is_array()||x.size()!=3)throw std::invalid_argument("Expected three brush dimensions");
     return {number(x.at(0),low,high),number(x.at(1),low,high),number(x.at(2),low,high)};
 }
+}
+
+nlohmann::json validate_surface(const Json& value) {
+    if(!value.is_object()||value.size()!=5+value.contains("texture")+value.contains("materialAsset"))throw std::invalid_argument("Invalid brush surface properties");
+    const auto preset=value.at("preset").get<std::string>();
+    constexpr std::array names{"none","concrete","brick","steel","asphalt","tile"};
+    if(std::ranges::find(names,preset)==names.end())throw std::invalid_argument("Unknown brush surface preset");
+    const auto tuple=[](const Json& a,size_t n,double lo,double hi){
+        if(!a.is_array()||a.size()!=n)throw std::invalid_argument("Invalid surface vector");
+        Json out=Json::array();for(const auto& v:a)out.push_back(number(v,lo,hi));return out;
+    };
+    Json result={{"preset",preset},{"tint",tuple(value.at("tint"),3,0,1)},
+        {"repeat",tuple(value.at("repeat"),2,.01,100)},
+        {"offset",tuple(value.at("offset"),2,-100,100)},
+        {"rotation",number(value.at("rotation"),-360,360)}};
+    const auto texture=value.value("texture",std::string{});
+    if(!materials::valid_texture_id(texture)||(!texture.empty()&&preset!="none"))throw std::invalid_argument("Invalid face texture reference");
+    if(!texture.empty())result["texture"]=texture;
+    const auto link=value.value("materialAsset",std::string{});
+    if(!materials::valid_texture_id(link))throw std::invalid_argument("Invalid material asset reference");
+    if(!link.empty())result["materialAsset"]=link;
+    return result;
 }
 
 nlohmann::json validate_brush(const Json& value) {
@@ -50,9 +73,25 @@ nlohmann::json validate_brush(const Json& value) {
         const auto factor=number(edit.value("scale",Json(1)),0.01,100);
         cleaned.push_back({{"mode",mode},{"index",static_cast<uint32_t>(index)},{"delta",{d.x,d.y,d.z}},{"extrude",extrusion},{"scale",factor}});
     }
-    return {{"primitive",type},{"operation",op},{"size",{size.x,size.y,size.z}},
+    Json result={{"primitive",type},{"operation",op},{"size",{size.x,size.y,size.z}},
         {"segments",static_cast<uint32_t>(segments)},{"order",static_cast<int32_t>(order)},
         {"group",group},{"asset",asset},{"edits",std::move(cleaned)}};
+    const auto surfaces=value.value("surfaces",Json::array());
+    if(!surfaces.is_array()||surfaces.size()>128)throw std::invalid_argument("Brush surface override budget exceeded");
+    if(!surfaces.empty()) {
+        const auto shape=generate_brush(result);
+        Json saved=Json::array();std::array<bool,4096> seen{};
+        for(const auto& item:surfaces){
+            if(!item.is_object()||item.size()!=2||!item.at("face").is_number_integer())throw std::invalid_argument("Invalid source face");
+            const auto face=number(item.at("face"),0,4095);
+            const auto i=static_cast<size_t>(face);
+            if(i>=shape.size()||seen[i])throw std::invalid_argument("Invalid or duplicate source face");
+            seen[i]=true;saved.push_back({{"face",i},{"surface",validate_surface(item.at("surface"))}});
+        }
+        std::sort(saved.begin(),saved.end(),[](const Json& a,const Json& b){return a.at("face")<b.at("face");});
+        result["surfaces"]=std::move(saved);
+    }
+    return result;
 }
 
 brush::Solid generate_brush(const Json& value) {

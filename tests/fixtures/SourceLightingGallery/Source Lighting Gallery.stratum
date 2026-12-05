@@ -1,0 +1,10 @@
+{
+  "format": "StratumProject",
+  "schemaVersion": 1,
+  "engineVersion": "0.1.0",
+  "id": "f948250c-30db-4054-a5c7-fb46ef539a10",
+  "name": "Source Lighting Gallery",
+  "description": "Original industrial courtyard and test chamber for Source-style lighting, materials and cascaded shadows.",
+  "createdAt": "2026-12-04T00:00:00.000Z",
+  "updatedAt": "2026-12-04T00:00:00.000Z"
+}

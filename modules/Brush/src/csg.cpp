@@ -38,7 +38,7 @@ void fragment(Solid& output,std::vector<DVec3> points,const Polygon& source) {
     DVec3 area{};
     for(size_t i=1;i+1<points.size();++i)area=area+Cross(points[i]-points[0],points[i+1]-points[0]);
     if(Dot(area,source.normal)<=epsilon*epsilon)return;
-    append(output,{std::move(points),source.normal,source.offset});
+    append(output,{std::move(points),source.normal,source.offset,source.owner,source.sourceFace});
 }
 void split(const SplitPlane& p,Polygon polygon,Solid& coplanarFront,Solid& coplanarBack,Solid& positive,Solid& negative) {
     switch(classify(p,polygon)) {
@@ -202,7 +202,8 @@ Solid combine(const Solid& a,const Solid& b,Operation op) {
     return result;
 }
 bool closed(const Solid& solid) {return manifold(boundaries(solid));}
-Mesh tessellate(const Solid& solid) {
+Mesh tessellate(const Solid& solid,std::vector<FaceSpan>* spans) {
+    if(spans)spans->clear();
     const auto input=boundaries(solid);
     if(!manifold(input))throw std::runtime_error("Brush CSG produced a non-manifold surface");
     Mesh output;
@@ -219,6 +220,7 @@ Mesh tessellate(const Solid& solid) {
                 {static_cast<float>(Dot(*axis,p)/100),static_cast<float>(Dot(v,p)/100)}});
         };
         const auto base=static_cast<uint32_t>(output.vertices.size());
+        const auto firstIndex=static_cast<uint32_t>(output.indices.size());
         DVec3 center{};
         for(const auto id:face){const auto point=input.vertices[id];center=center+point;push(point);}
         center=center/static_cast<double>(face.size());
@@ -230,6 +232,7 @@ Mesh tessellate(const Solid& solid) {
             if(area<=epsilon*epsilon)throw std::runtime_error("Invalid brush triangulation");
             output.indices.insert(output.indices.end(),{centerIndex,base+j,base+next});
         }
+        if(spans)spans->push_back({base,static_cast<uint32_t>(output.vertices.size())-base,firstIndex,static_cast<uint32_t>(output.indices.size())-firstIndex});
     }
     return output;
 }

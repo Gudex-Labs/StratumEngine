@@ -1,5 +1,8 @@
 #include "lab.hpp"
 #include "primitives.hpp"
+#include <stratum/render_pipeline.h>
+#include <stratum/editor_lighting.h>
+#include <stratum/graphics.h>
 
 #include <algorithm>
 #include <array>
@@ -90,8 +93,109 @@ void verify(Session& session,const fs::path& out) {
         expect(pixel(gray,w,w/2,h/2),{137,137,137,128},1,"linear .25 encoded once");
         expect(pixel(gray,w,3,3),{0,0,0,255},1,"Triangle exterior");
         expect(pixel(pixels(r,0,dw,dh),dw,dw/2,dh/2),{137,137,137,128},2,"Display gamma",3);
+        // The new API-neutral scene path and legacy v1 must reach the same device and pixels.
+        const auto gal=get<StratumGraphicsFunctions>(session.modules,STRATUM_GRAPHICS_ID);
+        StratumGraphicsCaps caps{};caps.size=sizeof(caps);
+        checked(gal.api.capabilities(gal.context,&caps),"GAL capabilities");
+        require(caps.api==STRATUM_GRAPHICS_OPENGL&&caps.major>=4&&caps.max_texture>=2048&&caps.features==63,"Active graphics capabilities");
+        StratumGraphicsCaps invalidCaps{};
+        require(gal.api.capabilities(gal.context,&invalidCaps)==STRATUM_INVALID,"Reject wrong caps size");
+        StratumRenderHandle galProgram{};
+        require(gal.api.builtin_program(gal.context,UINT32_MAX,&galProgram)==STRATUM_INVALID&&galProgram==0,"Reject unknown builtin program");
+        checked(gal.api.builtin_program(gal.context,STRATUM_BUILTIN_WORLD_ALBEDO,&galProgram),"Create API-neutral material program");
+        checked(gal.api.destroy(gal.context,galProgram),"Destroy API-neutral material program");
+        StratumRenderFrame neutral{sizeof(neutral),target,++tag,{}, {0,0,5},{0,0,1},{0,0,0,1}};
+        std::copy_n(identity.data(),16,neutral.view_projection);
+        checked(gal.api.begin(gal.context,&neutral),"GAL begin");
+        checked(gal.api.draw(gal.context,&quarter),"GAL draw");
+        checked(gal.api.end(gal.context,0,0),"GAL end");
+        std::vector<uint8_t> neutralPixels(gray.size());
+        checked(gal.api.read_rgba8(gal.context,target,neutralPixels.data(),neutralPixels.size()),"GAL readback");
+        require(neutralPixels==gray,"GAL and legacy render identical pixels");
+        StratumGraphicsStats neutralStats{};neutralStats.size=sizeof(neutralStats);
+        checked(gal.api.stats(gal.context,&neutralStats),"GAL stats");
+        require(neutralStats.submitted_frames==stats(r).submitted_frames&&neutralStats.errors==stats(r).gl_errors,"GAL shares legacy device counters");
+        std::cout<<"PASS API-neutral GAL and legacy pixel parity\n";
         tga(out/"triangle.tga",gray,w,h);
         std::cout<<"PASS triangle area, RGBA8/sRGB 0.25 -> 137 and default framebuffer\n";
+        // A value above one must survive the scene buffer until exposure is applied.
+        const auto pipeline=get<StratumRenderPipelineFunctions>(session.modules,STRATUM_RENDER_PIPELINE_ID);
+        const auto configure=[&](uint32_t aa,float ev){const StratumPipelineOptions options{sizeof(options),aa,ev};checked(pipeline.api.configure(pipeline.context,&options),"Configure HDR/AA");};
+        const auto state=[&]{StratumPipelineInfo info{};info.size=sizeof(info);checked(pipeline.api.info(pipeline.context,&info),"HDR/AA diagnostics");return info;};
+        auto bright=draw(mesh.mesh,identity,{2.0f,0.5f,0.125f,0.5f});
+        configure(STRATUM_AA_OFF,-2);
+        submit(r,target,std::span(&bright,1),++tag);
+        expect(center(),{srgb(.5),srgb(.125),srgb(.03125),128},2,"HDR >1 retained through exposure");
+        configure(STRATUM_AA_OFF,0);
+        submit(r,target,std::span(&quarter,1),++tag);
+        const auto noaa=read();
+        const auto baseStorage=stats(r).storage_bytes;
+        for(uint32_t requested:{STRATUM_AA_FXAA,STRATUM_AA_MSAA2,STRATUM_AA_MSAA4}){
+            configure(requested,0);submit(r,target,std::span(&quarter,1),++tag);
+            const auto actual=state();
+            require(actual.requested_aa==requested && (actual.active_aa==STRATUM_AA_FXAA||actual.active_aa==STRATUM_AA_MSAA2||actual.active_aa==STRATUM_AA_MSAA4),"AA diagnostics");
+            require(actual.samples==(actual.active_aa==STRATUM_AA_FXAA?1u:actual.active_aa),"AA sample count");
+            expect(center(),{137,137,137,128},2,"AA interior color");
+            require(read()!=noaa,"AA changes actual edge pixels");
+            if(actual.samples>1)require(stats(r).storage_bytes==baseStorage+uint64_t{w}*h*12*actual.samples,"MSAA storage accounting");
+            auto nearDraw=draw(mesh.mesh,Translation({0,0,-.3f}),{1,0,0,1});
+            auto farDraw=draw(mesh.mesh,Translation({0,0,.3f}),{0,1,0,1});
+            std::array depthTest{nearDraw,farDraw};
+            submit(r,target,depthTest,++tag);expect(center(),{255,0,0,255},2,"AA depth occlusion");
+            if(actual.samples>1){
+                const auto memory=stats(r).storage_bytes;
+                submit(r,target,depthTest,++tag);require(stats(r).storage_bytes==memory,"Stable MSAA resources");
+            }
+        }
+        configure(STRATUM_AA_OFF,0);
+        submit(r,target,std::span(&quarter,1),++tag);
+        require(stats(r).storage_bytes==baseStorage,"MSAA resources released when disabled");
+        const StratumPipelineOptions invalid{sizeof(invalid),3,0};
+        require(pipeline.api.configure(pipeline.context,&invalid)==STRATUM_INVALID,"Reject invalid AA mode");
+        std::cout<<"PASS HDR exposure, FXAA/MSAA edge coverage, depth, allocation and release\n";
+
+        // Actual shadow-map and sky coverage, not just a configuration assertion.
+        const auto lighting=get<StratumEditorLightingFunctions>(session.modules,STRATUM_EDITOR_LIGHTING_ID);
+        Geometry floor{{{{-200,-200,0},{0,0,1},{0,0}},{{200,-200,0},{0,0,1},{1,0}},
+                        {{200,200,0},{0,0,1},{1,1}},{{-200,200,0},{0,0,1},{0,1}}},{0,1,2,0,2,3}};
+        Geometry caster{{{{-.7f,-.65f,0},{0,0,1},{0,0}},{{.7f,-.65f,0},{0,0,1},{1,0}},
+                        {{0,.72f,0},{0,0,1},{.5f,1}}},{0,1,2}};
+        const auto ground=upload(r,floor),occluder=upload(r,caster);
+        const auto lightRender=[&](bool enabled,uint32_t shadowSize,bool sky,bool ortho,bool geometry){
+            const StratumEditorLightingOptions opts{sizeof(opts),enabled?1u:0u,shadowSize,sky?1u:0u};
+            checked(lighting.api.configure(lighting.context,&opts),"Configure preview lighting");
+            StratumRenderFrame f{sizeof(f),target,++tag,{}, {0,0,1000},{.6f,0,1},{.03f,.04f,.05f,1}};
+            const auto v=TryLookAtRH({0,0,1000},{0,0,0},{0,1,0});
+            const auto proj=ortho?TryOrthographicRH_NO(-200,200,-160,160,5,2000):TryPerspectiveRH_NO(DegreesToRadians(50.f),1.25f,5,2000);
+            require(v&&proj,"Valid lighting test camera");const auto vp=*proj**v;std::copy_n(vp.data(),16,f.view_projection);
+            const std::array draws{draw(ground.mesh,identity,{.65f,.65f,.65f,1},STRATUM_LIT),
+                draw(occluder.mesh,Translation({0,0,100})*Scale({50,50,1}),{.65f,.65f,.65f,1},STRATUM_LIT)};
+            const float focus[]{0,0,0};
+            checked(lighting.api.prepare(lighting.context,&f,focus,ortho?1u:0u,draws.data(),geometry?2u:0u),"Shadow pass");
+            checked(r.api.begin(r.context,&f),"Begin lit fixture");
+            if(geometry)for(const auto& item:draws)checked(r.api.draw(r.context,&item),"Draw lit fixture");
+            checked(r.api.end(r.context,0,0),"End lit fixture");
+            StratumEditorLightingInfo info{};info.size=sizeof(info);checked(lighting.api.info(lighting.context,&info),"Lighting diagnostics");
+            require(info.enabled==(enabled?1u:0u)&&info.shadow_size==(enabled?shadowSize:0u)&&info.sky==(enabled&&sky&&!ortho?1u:0u),"Active lighting settings");
+            require(info.shadow_draws==(enabled&&shadowSize&&geometry?(ortho?2u:6u):0u),"Actual cascade caster passes");
+            return read();
+        };
+        const auto noShadow=lightRender(true,0,false,true,true);
+        for(uint32_t size:{1024u,2048u}){
+            const auto shadow=lightRender(true,size,false,true,true);
+            const auto a=pixel(noShadow,w,56,64),b=pixel(shadow,w,56,64);
+            require(a[0]>b[0]+20&&b[0]>60,"Actual cast shadow with nonzero ambient fill");
+            expect(pixel(shadow,w,120,64),pixel(noShadow,w,120,64),2,"No false shadow on unoccluded plane");
+        }
+        const auto perspectiveOff=lightRender(true,0,false,false,true),perspectiveShadow=lightRender(true,1024,false,false,true);
+        require(perspectiveOff!=perspectiveShadow,"Perspective cascade shadows affect pixels");
+        const auto skyOff=lightRender(true,0,false,false,false),skyOn=lightRender(true,0,true,false,false);
+        require(skyOff!=skyOn&&lightRender(true,0,true,true,false)==skyOff,"Procedural sky only in perspective");
+        (void)lightRender(false,0,false,true,false);
+        require(stats(r).storage_bytes==baseStorage+uint64_t{floor.vertices.size()+caster.vertices.size()}*sizeof(Vertex)+uint64_t{floor.indices.size()+caster.indices.size()}*4,"Shadow storage released");
+        release(r,ground);release(r,occluder);
+        require(stats(r).storage_bytes==baseStorage,"Preview geometry released");
+        std::cout<<"PASS preview daylight, real cast shadows 1024/2048, ambient fill, sky and resource release\n";
 
         const auto red=draw(mesh.mesh,Translation({0,0,-0.35f}),{1,0,0,1});
         const auto green=draw(mesh.mesh,Translation({0,0,0.35f}),{0,1,0,1});

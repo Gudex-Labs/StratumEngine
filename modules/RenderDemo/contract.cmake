@@ -1,3 +1,3 @@
 add_library(StratumDemoContract INTERFACE)
 target_include_directories(StratumDemoContract INTERFACE "${CMAKE_CURRENT_LIST_DIR}/include")
-target_link_libraries(StratumDemoContract INTERFACE StratumRendererContract)
+target_link_libraries(StratumDemoContract INTERFACE StratumRendererContract StratumAssetsContract)

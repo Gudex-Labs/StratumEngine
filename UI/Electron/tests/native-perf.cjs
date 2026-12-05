@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const {execFile} = require('node:child_process');
 const {promisify} = require('node:util');
 const path = require('node:path');
-const {Bridge} = require('../desktop/bridge.cjs');
+const {Bridge} = require('./diagnostic-bridge.cjs');
 
 async function memory(pid) {
   const {stdout} = await promisify(execFile)('powershell.exe', [
