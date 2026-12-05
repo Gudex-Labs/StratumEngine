@@ -83,11 +83,28 @@ int main(int argc,char** argv){try{
         const auto a=sg::lower(original),b=sg::lower(imported);
         check(sg::fragment(a,false)==sg::fragment(b,false)&&sg::fragment(a,true)==sg::fragment(b,true),"MaterialX round-trip changed native shader output");
     }
+    auto packed=pbr;
+    packed["version"]=2;
+    const std::string maps="1ee5caf0-35c0-4484-8133-ba4329b532c4:43";
+    packed["nodes"].push_back(node("roughnessMap","TextureChannel",{{"texture",maps},{"channel","g"}}));
+    packed["nodes"].push_back(node("metallicMap","TextureChannel",{{"texture",maps},{"channel","b"}}));
+    for(auto& connection:packed["links"]){
+        if(connection.at("pin")=="Roughness")connection["from"]="roughnessMap";
+        if(connection.at("pin")=="Metallic")connection["from"]="metallicMap";
+    }
+    const auto packedProgram=sg::lower(packed);
+    check(packedProgram.bindings.size()==2 && packedProgram.bindings.at(1).id==maps,"Expected two texture bindings with deduplicated packed channels");
+    check(sg::report(packed).at("shader").at("openGL").get<std::string>().find("texture(uMaterialTexture1, uv)")!=std::string::npos,"Expected independent native sampler");
+    const auto packedXml=mx::export_graph(packed,[&](std::string_view value){return value==id?"Albedo.stratumtexture":"ORM.stratumtexture";});
+    const auto packedRoundTrip=mx::import_graph(packedXml,[&](std::string_view path){return path=="Albedo.stratumtexture"?id:maps;});
+    check(sg::fragment(sg::lower(packedRoundTrip),true)==sg::fragment(packedProgram,true),"Packed channel round-trip changed the shader");
+    auto invalidChannel=packed;invalidChannel["nodes"].back()["value"]["channel"]="x";
+    rejects([&]{sg::lower(invalidChannel);});
     rejects([&]{mx::export_graph(preset,writeTexture);});
     rejects([&]{mx::import_graph(R"(<materialx version="1.39" xmlns:xi="http://www.w3.org/2001/XInclude"><xi:include href="any.mtlx"/></materialx>)",readTexture);});
     rejects([&]{mx::import_graph(R"(<!DOCTYPE materialx [<!ENTITY x SYSTEM "file:///private">]><materialx version="1.39"/>)",readTexture);});
     rejects([&]{mx::import_graph(R"(<materialx version="1.39"><standard_surface name="New" type="surfaceshader"><input name="coat" type="float" value="1"/></standard_surface></materialx>)",readTexture);});
     if(argc==2){const auto dir=std::filesystem::path(argv[1]);std::filesystem::create_directories(dir);
-        size_t n=0;for(const auto& g:{empty,scalar,mixed,preset,white,saturate,pbr}){const auto p=sg::lower(g);for(bool v:{false,true}){std::ofstream out(dir/(std::to_string(n)+(v?"-vk.frag":"-gl.frag")),std::ios::binary);out<<sg::fragment(p,v);out.close();check(bool(out),"Unable to write shader fixture");}++n;}}
+        size_t n=0;for(const auto& g:{empty,scalar,mixed,preset,white,saturate,pbr,packed}){const auto program=sg::lower(g);for(bool v:{false,true}){std::ofstream out(dir/(std::to_string(n)+(v?"-vk.frag":"-gl.frag")),std::ios::binary);out<<sg::fragment(program,v);out.close();check(bool(out),"Unable to write shader fixture");}++n;}}
     std::cout<<"PASS typed scalar/RGB IR, explicit promotions, reachable DAG, texture bindings, deterministic GLSL, legacy parity, invalid graphs\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

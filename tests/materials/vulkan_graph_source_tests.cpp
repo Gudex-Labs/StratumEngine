@@ -23,6 +23,15 @@ int main(int argc,char** argv){try{
     auto scalar=graph(Json::array({node("s","ScalarParameter",.6),node("out","Output",nullptr)}),Json::array({link("s","out","Base Color")}));
     auto empty=graph(Json::array({node("out","Output",nullptr)}),Json::array());
     auto pbr=multiply;pbr["nodes"].push_back(node("metal","Constant",.75));pbr["nodes"].push_back(node("emit","VectorParameter",{.2,.1,0.}));pbr["links"].push_back(link("metal","out","Metallic"));pbr["links"].push_back(link("factor","out","Roughness"));pbr["links"].push_back(link("metal","out","Specular"));pbr["links"].push_back(link("factor","out","Ambient Occlusion"));pbr["links"].push_back(link("emit","out","Emissive Color"));
+    auto packed=pbr;packed["version"]=2;
+    packed["nodes"].push_back(node("rough","TextureChannel",{{"texture","1ee5caf0-35c0-4484-8133-ba4329b532c4:43"},{"channel","g"}}));
+    for(auto& row:packed["links"])if(row.at("pin")=="Roughness")row["from"]="rough";
+    const auto packedBody=g::body(sg::lower(packed));
+    const auto packedFragment=g::fragment(scene,lighting,packedBody);
+    check(packedFragment.find("graphMaterialSample(uv, 0)")!=std::string::npos,"Expected extra Vulkan texture slot");
+#ifdef STRATUM_TEST_SHADERC
+    check(g::compile(packedFragment).size()>5,"Multitexture Vulkan shader must compile");
+#endif
     const auto pbrSource=g::fragment(scene,lighting,g::body(sg::lower(pbr)));check(pbrSource.find("stratumPbrShade(base,materialPbr(tex)")!=std::string::npos,"PBR scene hook missing");check(pbrSource.find("materialPbr(vec3 sampleColor)")!=std::string::npos,"PBR sampler interface");
     unsigned built=0;
     for(const auto& data:{sample,multiply,preset,vector,scalar,empty,pbr}){

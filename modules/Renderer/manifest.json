@@ -42,6 +42,10 @@
     {
       "id": "stratum.graphics.graph_program",
       "version": 1
+    },
+    {
+      "id": "stratum.graphics.graph_texture_draw",
+      "version": 1
     }
   ]
 }

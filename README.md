@@ -36,6 +36,8 @@ npm start
 
 Open `examples/BrushWorkshop/BrushWorkshop.stratum` from **Browse** or create a new blank project. Use **Editing Mode → Geometry Editing** to create brushes and work with their faces, edges and vertices.
 
+See [Working with texture maps](docs/MATERIAL_TEXTURES.md) to connect a color image and packed PBR data in the same material.
+
 | Key | Action |
 | --- | --- |
 | `Q` / `W` / `E` / `R` | Select / Translate / Rotate / Scale |

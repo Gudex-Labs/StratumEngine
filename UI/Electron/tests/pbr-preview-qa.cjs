@@ -25,4 +25,33 @@ async function verifyPbrPreview(request,backend,side,camera){
  console.log(`PASS ${backend} PBR native preview: ${JSON.stringify(counts)}, emissive ${glow.metrics.center.join(',')}`);
  return counts;
 }
-module.exports={pbrGraph,verifyPbrPreview};
+function packedPbrGraph(albedo,data,channel='g'){
+ const graph=pbrGraph({Metallic:.8});
+ graph.version=2;
+ graph.nodes[0]={...graph.nodes[0],type:'TextureSample',value:albedo};
+ const roughness=graph.links.find(link=>link.pin==='Roughness');
+ const node=graph.nodes.find(n=>n.id===roughness.from);
+ Object.assign(node,{type:'TextureChannel',value:{texture:data,channel}});
+ return graph;
+}
+
+async function verifyPackedPbrPreview(request,backend,albedo,data,camera){
+ const validate=require('../desktop/material-editor.cjs').validateMaterialPreview;
+ const render=async graph=>{
+  const frame=validate(await request({primitive:'sphere',graph,camera}));
+  assert.equal(frame.execution,'graph');assert.equal(frame.backend,backend);
+  const bytes=Buffer.from(frame.url.split(',')[1],'base64');
+  requireVisiblePreview(measurePreviewPixels(bytes,frame.width,camera.background));
+  return bytes;
+ };
+ const first=await render(packedPbrGraph(albedo,data,'r'));
+ const rougher=await render(packedPbrGraph(albedo,data,'g'));
+ const changedAlbedo=await render(packedPbrGraph(data,data,'g'));
+ const roughnessPixels=changedPixels(first,rougher),albedoPixels=changedPixels(rougher,changedAlbedo);
+ assert.ok(roughnessPixels>30,`${backend}: second texture must affect roughness (${roughnessPixels} pixels)`);
+ assert.ok(albedoPixels>100,`${backend}: first texture must affect the surface color (${albedoPixels} pixels)`);
+ assert.equal(changedPixels(first,await render(packedPbrGraph(albedo,data,'r'))),0);
+ console.log(`PASS ${backend} separate material texture slots: ${roughnessPixels} roughness pixels, ${albedoPixels} albedo pixels`);
+ return {roughnessPixels,albedoPixels};
+}
+module.exports={pbrGraph,verifyPbrPreview,packedPbrGraph,verifyPackedPbrPreview};

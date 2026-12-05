@@ -314,9 +314,14 @@ async function run(){
   const afterReuse=await b.request("graphShaderStats");assert.equal(afterReuse.compiled,beforeReuse.compiled);assert.ok(afterReuse.draws>beforeReuse.draws&&afterReuse.hits>beforeReuse.hits);assert.equal(afterReuse.failures,0);assert.ok(afterReuse.live<=64);
   await assert.rejects(graphPreview(badGraph),/input pin/);
   console.log('PASS native OpenGL generated graph draws, actual pixels, semantic program cache and invalid graph rejection',JSON.stringify(afterReuse));
-  const {pbrGraph,verifyPbrPreview}=require('./pbr-preview-qa.cjs');
+  const {pbrGraph,verifyPbrPreview,packedPbrGraph,verifyPackedPbrPreview}=require('./pbr-preview-qa.cjs');
   const pbrCamera={yaw:-130,pitch:32,distance:350,panX:0,panY:0,lightYaw:-140,background:.03};
   await verifyPbrPreview(args=>b.request('materialThumbnail',args),'OpenGL',192,pbrCamera);
+  await verifyPackedPbrPreview(args=>b.request('materialThumbnail',args),'OpenGL',texture.id,cyan.id,pbrCamera);
+  await asset('updateMaterial',{id:graphAsset.id,graph:packedPbrGraph(texture.id,cyan.id,'r')});
+  const beforeChannelChange=digest(await frame());
+  await asset('updateMaterial',{id:graphAsset.id,graph:packedPbrGraph(texture.id,cyan.id,'g')});
+  assert.notEqual(digest(await frame()),beforeChannelChange,'A channel on a second texture must update a linked object');
   const pbrScene=pbrGraph();await asset('updateMaterial',{id:graphAsset.id,graph:pbrScene});const pbrBefore=digest(await frame());
   const pbrEmissive=pbrGraph({'Emissive Color':[.8,0,0]});await asset('updateMaterial',{id:graphAsset.id,graph:pbrEmissive});assert.notEqual(digest(await frame()),pbrBefore,'PBR saved emission must change linked cube');
   assert.deepEqual(await world('get'),beforeGraphSave);assert.deepEqual((await asset('resolve',{id:graphAsset.id})).graph,pbrEmissive);

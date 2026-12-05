@@ -18,6 +18,7 @@ Mat4 matrix(const float (&data)[16]) noexcept {
 void Device::reset_state() noexcept {
     gl_.BindFramebuffer(GL_FRAMEBUFFER,0);
     gl_.BindVertexArray(0);gl_.BindTextureUnit(0,0);gl_.BindTextureUnit(1,0);gl_.BindTextureUnit(2,0);gl_.BindTextureUnit(3,0);gl_.UseProgram(0);
+    for(uint32_t slot=0;slot<STRATUM_GRAPH_EXTRA_TEXTURES;++slot)gl_.BindTextureUnit(4+slot,0);
     gl_.PolygonMode(GL_FRONT_AND_BACK,GL_FILL);gl_.FrontFace(GL_CCW);
     gl_.Disable(GL_DEPTH_TEST);gl_.Disable(GL_CULL_FACE);gl_.Disable(GL_BLEND);
     gl_.Disable(GL_SCISSOR_TEST);gl_.Disable(GL_FRAMEBUFFER_SRGB);gl_.Disable(GL_MULTISAMPLE);
@@ -80,6 +81,9 @@ StratumResult Device::begin(const StratumRenderFrame* in) {
     guard.ok=true;return STRATUM_OK;
 }
 StratumResult Device::draw(const StratumDraw* d) {
+    return draw_graph_textures(d,nullptr,0);
+}
+StratumResult Device::draw_graph_textures(const StratumDraw* d,const StratumRenderHandle* textures,uint32_t count) {
     if(!active_) return STRATUM_WRONG_STATE;
     if(!d || d->size!=sizeof(*d) || d->mode<STRATUM_LIT || d->mode>STRATUM_DEPTH ||
        !finite(d->tint) || !IsFinite(d->specular) || d->specular<0 || d->specular>1 ||
@@ -88,6 +92,13 @@ StratumResult Device::draw(const StratumDraw* d) {
     const auto* tex=d->texture?textures_.get(d->texture):nullptr;
     const auto* program=d->program?programs_.get(d->program):&material_;
     if(!mesh || (d->texture&&!tex) || !program) return STRATUM_NOT_FOUND;
+    if(count>STRATUM_GRAPH_EXTRA_TEXTURES||count!=program->graph_extra_textures||(count&&!textures))return STRATUM_INVALID;
+    std::array<GLuint,STRATUM_GRAPH_EXTRA_TEXTURES> names{};
+    for(uint32_t slot=0;slot<count;++slot){
+        const auto* texture=textures_.get(textures[slot]);
+        if(!texture)return STRATUM_NOT_FOUND;
+        names[slot]=texture->name.id;
+    }
     const auto model=matrix(d->model);
     if(!IsAffine(model)) return STRATUM_INVALID;
     auto normal=Mat3::Identity();
@@ -118,6 +129,7 @@ StratumResult Device::draw(const StratumDraw* d) {
     if(program->cascade_params>=0)gl_.ProgramUniform4fv(p,program->cascade_params,3,cascade_params_.data());
     if(program->shadow_forward>=0)gl_.ProgramUniform3fv(p,program->shadow_forward,1,shadow_forward_.data());
     for(uint32_t i=0;i<3;++i)gl_.BindTextureUnit(1+i,i<cascades?shadow_depths_[i].id:0);
+    for(uint32_t slot=0;slot<count;++slot)gl_.BindTextureUnit(4+slot,names[slot]);
     gl_.BindTextureUnit(0,tex?tex->name.id:0);gl_.BindVertexArray(mesh->vao.id);
     if(lines) gl_.Disable(GL_CULL_FACE);
     else gl_.Enable(GL_CULL_FACE);

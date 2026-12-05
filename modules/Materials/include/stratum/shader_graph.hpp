@@ -12,6 +12,7 @@ struct Instruction {
     std::string node;
     std::array<double,3> value{};
     size_t a=0,b=0,binding=0;
+    int channel=-1;
 };
 struct Binding { std::string kind,id; };
 struct Program {
@@ -20,6 +21,7 @@ struct Program {
     std::vector<Binding> bindings;
     size_t output=0;
     std::map<std::string,size_t> surfaceOutputs;
+    bool extendedBindings=false;
 };
 enum class ShaderTarget { openGL, vulkan };
 enum class SampleSource { uniform, sceneOpenGL, sceneVulkan };
@@ -34,6 +36,7 @@ inline Program lower(const Json& graph){
     // Strict validation, cycle checking, limits and legacy-compatibility gate
     // are shared with asset save/load. Never accept a graph that can't render.
     p.material=compile_graph(graph);
+    p.extendedBindings=graph.at("version")==2;
     std::map<std::string,const Json*> nodes;
     std::map<std::pair<std::string,std::string>,std::string> inputs;
     std::string output;
@@ -54,8 +57,12 @@ inline Program lower(const Json& graph){
         else if(t=="Constant"||t=="ScalarParameter"){ins.type=Type::scalar;ins.value.fill(v.get<double>());}
         else if(t=="VectorParameter")ins.value=v.get<std::array<double,3>>();
         else if(t=="SurfacePreset"&&v=="none")ins.value={1,1,1};
-        else if(t=="TextureSample"||t=="SurfacePreset"){
-            ins.op=Op::sample;const Binding binding{t=="TextureSample"?"texture":"preset",v.get<std::string>()};
+        else if(t=="TextureSample"||t=="SurfacePreset"||t=="TextureChannel"){
+            ins.op=Op::sample;
+            if(t=="TextureChannel"){
+                ins.type=Type::scalar;ins.channel=static_cast<int>(texture_channels.find(v.at("channel").get_ref<const std::string&>().front()));
+            }
+            const Binding binding{t=="SurfacePreset"?"preset":"texture",t=="TextureChannel"?v.at("texture").get<std::string>():v.get<std::string>()};
             const auto found=std::find_if(p.bindings.begin(),p.bindings.end(),[&](const auto& b){return b.kind==binding.kind&&b.id==binding.id;});
             ins.binding=static_cast<size_t>(found-p.bindings.begin());if(found==p.bindings.end())p.bindings.push_back(binding);
         }else if(t=="OneMinus"){
@@ -115,7 +122,7 @@ inline Json report(const Json& graph){
     for(size_t i=0;i<p.code.size();++i){
         const auto& ins=p.code[i];Json row={{"id",i},{"node",ins.node},{"type",type_name(ins.type)},{"op",op_name(ins.op)}};
         if(ins.op==Op::literal)row["value"]=ins.type==Type::scalar?Json(ins.value[0]):Json(ins.value);
-        if(ins.op==Op::sample){row["binding"]=ins.binding;++samples;}
+        if(ins.op==Op::sample){row["binding"]=ins.binding;if(ins.channel>=0)row["channel"]=std::string(1,texture_channels[ins.channel]);++samples;}
         if(ins.op==Op::oneMinus||ins.op==Op::multiply||ins.op==Op::add)row["a"]=ins.a;
         if(ins.op==Op::multiply||ins.op==Op::add)row["b"]=ins.b;
         ir.push_back(std::move(row));

@@ -42,6 +42,7 @@ struct Program {
     Name name;
     GLint vp{},model{},normal{},colored{},texture{},textured{},lit{},tint{},eye{},light{},specular{},shininess{};
     bool world_mapping{},graph_program{};
+    uint32_t graph_extra_textures{};
     GLint preview{-1},shadow{-1},light_vp{-1},cascade_count{-1},cascade_vp{-1},cascade_params{-1},shadow_forward{-1};
 };
 struct Timing { Name query; uint64_t tag{}; bool pending{}; };
@@ -66,6 +67,7 @@ public:
     StratumResult destroy(StratumRenderHandle);
     StratumResult begin(const StratumRenderFrame*);
     StratumResult draw(const StratumDraw*);
+    StratumResult draw_graph_textures(const StratumDraw*,const StratumRenderHandle*,uint32_t);
     StratumResult end(uint32_t,uint32_t);
     StratumResult editor_grid(const StratumEditorGridDesc*);
     StratumResult read(StratumRenderHandle,uint8_t*,uint64_t);

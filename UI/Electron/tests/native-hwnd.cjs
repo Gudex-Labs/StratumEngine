@@ -411,8 +411,9 @@ async function run(){
       const darkerPixels=measurePreviewPixels(Buffer.from(darkerFrame.url.split(',')[1],'base64'),384,camera.background);requireVisiblePreview(darkerPixels);assert.ok(darkerPixels.center.reduce((a,b)=>a+b,0)<first.center.reduce((a,b)=>a+b,0),'Multiply must darken the generated preview');
       const compiled=await bridge.request('graphShaderStats');assert.ok(compiled.preview.compiled>reused.preview.compiled&&compiled.preview.draws>reused.preview.draws);
       const invalidGraph=structuredClone(graph);invalidGraph.links[0].pin='Metallic';await assert.rejects(bridge.request('materialThumbnail',{primitive:'cube',graph:invalidGraph,camera}),/input pin/);
-      const {verifyPbrPreview}=require('./pbr-preview-qa.cjs');
+      const {verifyPbrPreview,verifyPackedPbrPreview}=require('./pbr-preview-qa.cjs');
       diagnostic.pbrPreviewQA=await verifyPbrPreview(args=>bridge.request('materialThumbnail',args),'Vulkan',384,camera);
+      diagnostic.packedPbrPreviewQA=await verifyPackedPbrPreview(args=>bridge.request('materialThumbnail',args),'Vulkan',imageA.id,imageB.id,camera);
       const red=await preview({preset:'none',tint:[1,0,0]}),blue=await preview({preset:'none',tint:[0,0,1]});
       assert.ok(red.center[0]>red.center[2]+30&&blue.center[2]>blue.center[0]+30,'RGBA channel order in rendered BMP');
       assert.notEqual((await preview(aMat,'sphere')).digest,first.digest);assert.notEqual((await preview(aMat,'plane')).digest,first.digest);

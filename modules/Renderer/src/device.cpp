@@ -299,6 +299,7 @@ StratumResult Device::graph_program(const char* bytes,uint32_t size,uint32_t map
         GraphProgramEntry entry{{std::string(graph)},std::move(fragment),mapping,0,cache.batch};
         if(!victim)cache.entries.reserve(cache.capacity);
         auto program=scene_program("scene.vert","generated_graph.frag",&entry.source,mapping!=0);
+        program.graph_extra_textures=ir.bindings.empty()?0:static_cast<uint32_t>(ir.bindings.size()-1);
         if(!check("Allocate graph GLSL program")){++cache.failures;return STRATUM_FAILED;}
         entry.handle=programs_.insert(std::move(program));*out=entry.handle;
         if(victim){programs_.erase(victim->handle);*victim=std::move(entry);++cache.evictions;}

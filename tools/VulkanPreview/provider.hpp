@@ -29,7 +29,10 @@
 namespace stratum::vkpreview {
 struct ProviderVertex { Vertex v; float layer{},worldMapped{},unlit{},specular{.16f},shininess{36}; };
 static_assert(sizeof(ProviderVertex)==68);
-struct GraphRange { uint32_t first{},count{},program{}; }; // zero is the descriptor pipeline
+struct GraphRange {
+    uint32_t first{},count{},program{}; // zero is the descriptor pipeline
+    std::array<uint32_t,STRATUM_GRAPH_EXTRA_TEXTURES> extraLayers{};
+};
 struct Batch {
     std::vector<std::string> graphSources;
     std::vector<GraphRange> ranges;
@@ -54,7 +57,7 @@ class Provider {
     std::map<uint64_t,Texture> textures;
     std::map<uint64_t,std::pair<uint32_t,uint32_t>> targets;
     std::map<uint64_t,uint32_t> programs;
-    struct GraphHandle {uint32_t index{},mapping{};};
+    struct GraphHandle {uint32_t index{},mapping{},extraTextures{};};
     std::map<uint64_t,GraphHandle> graphHandles;
     std::vector<std::string> graphSources;
     std::map<uint64_t,uint32_t> layers;
@@ -86,17 +89,19 @@ public:
     static StratumResult STRATUM_CALL buffer(void* p,const StratumBufferDesc* d,StratumRenderHandle* out) noexcept {return call(p,[&](Provider& s){check(d&&out&&d->size==sizeof(*d)&&d->bytes&&d->bytes<=128ull*1024*1024&&(d->kind==STRATUM_VERTEX_BUFFER||d->kind==STRATUM_INDEX_BUFFER),"buffer descriptor");Bytes b{d->kind,std::vector<uint8_t>(size_t(d->bytes))};if(d->data)std::memcpy(b.data.data(),d->data,b.data.size());*out=s.next++;s.buffers.emplace(*out,std::move(b));return STRATUM_OK;});}
     static StratumResult STRATUM_CALL update(void* p,StratumRenderHandle h,uint64_t offset,const void* data,uint64_t bytes) noexcept {return call(p,[&](Provider& s){auto& b=s.buffers.at(h).data;check(data&&offset<=b.size()&&bytes<=b.size()-offset,"buffer update");std::memcpy(b.data()+size_t(offset),data,size_t(bytes));return STRATUM_OK;});}
     static StratumResult STRATUM_CALL mesh(void* p,const StratumMeshDesc* d,StratumRenderHandle* out) noexcept {return call(p,[&](Provider& s){check(d&&out&&d->size==sizeof(*d)&&d->vertex_count&&d->stride>=12&&(d->topology==STRATUM_TRIANGLES||d->topology==STRATUM_LINES),"mesh descriptor");auto& v=s.buffers.at(d->vertices);check(v.kind==STRATUM_VERTEX_BUFFER&&uint64_t(d->stride)*d->vertex_count<=v.data.size(),"vertex buffer size");auto attr=[&](uint32_t off,uint32_t n){return off==STRATUM_NO_ATTRIBUTE||(off<=d->stride&&n<=d->stride-off);};check(d->position!=STRATUM_NO_ATTRIBUTE&&attr(d->position,12)&&attr(d->normal,12)&&attr(d->uv,8)&&attr(d->color,16),"attribute offsets");if(d->index_count){auto& i=s.buffers.at(d->indices);check(i.kind==STRATUM_INDEX_BUFFER&&uint64_t(d->index_count)*4<=i.data.size(),"index buffer size");}*out=s.next++;s.meshes.emplace(*out,*d);return STRATUM_OK;});}
-    static StratumResult STRATUM_CALL texture(void* p,const StratumTextureDesc* d,StratumRenderHandle* out) noexcept {return call(p,[&](Provider& s){check(d&&out&&d->size==sizeof(*d)&&d->rgba&&d->width&&d->height&&d->width<=256&&d->height<=256&&d->stride>=d->width*4&&uint64_t(d->stride)*d->height<=d->bytes&&(d->format==STRATUM_RGBA8||d->format==STRATUM_SRGBA8),"preview texture descriptor");Texture t{d->width,d->height,d->format,std::vector<uint8_t>(size_t(d->width)*d->height*4)};for(uint32_t y=0;y<d->height;++y)std::memcpy(t.data.data()+size_t(y)*d->width*4,static_cast<const uint8_t*>(d->rgba)+size_t(y)*d->stride,d->width*4);*out=s.next++;s.textures.emplace(*out,std::move(t));return STRATUM_OK;});}
+    static StratumResult STRATUM_CALL texture(void* p,const StratumTextureDesc* d,StratumRenderHandle* out) noexcept {return call(p,[&](Provider& s){check(d&&out&&d->size==sizeof(*d)&&d->rgba&&d->width&&d->height&&d->width<=STRATUM_TEXTURE_MAX_SIDE&&d->height<=STRATUM_TEXTURE_MAX_SIDE&&d->stride>=d->width*4&&uint64_t(d->stride)*d->height<=d->bytes&&d->bytes<=256ull*1024*1024&&(d->format==STRATUM_RGBA8||d->format==STRATUM_SRGBA8),"preview texture descriptor");Texture t{d->width,d->height,d->format,std::vector<uint8_t>(size_t(d->width)*d->height*4)};for(uint32_t y=0;y<d->height;++y)std::memcpy(t.data.data()+size_t(y)*d->width*4,static_cast<const uint8_t*>(d->rgba)+size_t(y)*d->stride,d->width*4);*out=s.next++;s.textures.emplace(*out,std::move(t));return STRATUM_OK;});}
     static StratumResult STRATUM_CALL program(void* p,uint32_t kind,StratumRenderHandle* out) noexcept {return call(p,[&](Provider& s){check(out&&kind==STRATUM_BUILTIN_WORLD_ALBEDO,"builtin shader");*out=s.next++;s.programs[*out]=kind;return STRATUM_OK;});}
     static StratumResult STRATUM_CALL graphBegin(void* p) noexcept {return call(p,[](Provider& s){check(!s.recording,"graph batch during frame");s.graphHandles.clear();s.graphSources.clear();return STRATUM_OK;});}
     static StratumResult STRATUM_CALL graphGet(void* p,const char* bytes,uint32_t n,uint32_t mapping,StratumRenderHandle* out) noexcept {return call(p,[&](Provider& s){
         check(!s.recording&&bytes&&n&&n<=STRATUM_GRAPH_PROGRAM_MAX_JSON&&mapping<=1&&out,"graph program request");
-        auto code=graph::body(materials::shader::lower(materials::Json::parse(bytes,bytes+n)));
+        const auto program=materials::shader::lower(materials::Json::parse(bytes,bytes+n));
+        auto code=graph::body(program);
+        const auto extra=program.bindings.empty()?0u:static_cast<uint32_t>(program.bindings.size()-1);
         auto found=std::find(s.graphSources.begin(),s.graphSources.end(),code);
         if(found==s.graphSources.end()){if(s.graphSources.size()>=graph::capacity)return STRATUM_BUSY;s.graphSources.push_back(std::move(code));found=std::prev(s.graphSources.end());}
         const auto index=static_cast<uint32_t>(found-s.graphSources.begin())+1;
         for(const auto& [h,g]:s.graphHandles)if(g.index==index&&g.mapping==mapping){*out=h;return STRATUM_OK;}
-        *out=s.next++;s.graphHandles.emplace(*out,GraphHandle{index,mapping});return STRATUM_OK;
+        *out=s.next++;s.graphHandles.emplace(*out,GraphHandle{index,mapping,extra});return STRATUM_OK;
     });}
     // GPU stats are owned by Preview, not the CPU submission service.
     static StratumResult STRATUM_CALL graphStats(void*,StratumGraphProgramStats*) noexcept{return STRATUM_WRONG_STATE;}
@@ -105,7 +110,17 @@ public:
     static StratumResult STRATUM_CALL resize(void* p,StratumRenderHandle h,uint32_t w,uint32_t y) noexcept {return call(p,[&](Provider& s){check(w&&y,"target extent");s.targets.at(h)={w,y};return STRATUM_OK;});}
     static StratumResult STRATUM_CALL destroy(void* p,StratumRenderHandle h) noexcept {return call(p,[&](Provider& s){for(auto& [id,m]:s.meshes){(void)id;if(m.vertices==h||m.indices==h)return STRATUM_CONFLICT;}return (s.buffers.erase(h)+s.meshes.erase(h)+s.textures.erase(h)+s.programs.erase(h)+s.targets.erase(h))?STRATUM_OK:STRATUM_NOT_FOUND;});}
     static StratumResult STRATUM_CALL begin(void* p,const StratumRenderFrame* f) noexcept {return call(p,[&](Provider& s){check(f&&f->size==sizeof(*f)&&s.targets.contains(f->target)&&!s.recording,"begin frame");s.batch=Batch{};s.batch.graphSources=s.graphSources;s.layers.clear();std::copy_n(f->view_projection,16,s.batch.vp.data());s.batch.cameraEye={f->eye[0],f->eye[1],f->eye[2]};s.batch.sun={f->light[0],f->light[1],f->light[2]};std::copy_n(f->clear,4,s.batch.clear);s.recording=true;return STRATUM_OK;});}
-    static StratumResult STRATUM_CALL draw(void* p,const StratumDraw* d) noexcept {return call(p,[&](Provider& s){check(d&&d->size==sizeof(*d)&&s.recording&&(d->mode==STRATUM_LIT||d->mode==STRATUM_UNLIT||d->mode==STRATUM_WIREFRAME||d->mode==STRATUM_NORMALS||d->mode==STRATUM_DEPTH),"only scene triangle submission supported");const auto& m=s.meshes.at(d->mesh);check(m.topology==STRATUM_TRIANGLES,"line rendering not implemented");const auto& b=s.buffers.at(m.vertices);const uint32_t count=m.index_count?m.index_count:m.vertex_count;check(count%3==0&&s.batch.vertices.size()+m.vertex_count<=2'000'000&&s.batch.indices.size()+count<=6'000'000,"triangle batch limit");Mat4 model;std::copy_n(d->model,16,model.data());auto normal=TryNormalMatrix(model);check(normal.has_value(),"singular model transform");const auto base=static_cast<uint32_t>(s.batch.vertices.size());const auto l=s.layer(d->texture);const auto graphHandle=s.graphHandles.find(d->program);const uint32_t graphIndex=graphHandle==s.graphHandles.end()?0u:graphHandle->second.index;const bool mapping=graphIndex?graphHandle->second.mapping!=0:d->program!=0;if(d->program&&!graphIndex)check(s.programs.contains(d->program),"unknown program");const auto first=static_cast<uint32_t>(s.batch.indices.size());for(uint32_t i=0;i<count;++i){uint32_t idx=i;if(m.index_count)std::memcpy(&idx,s.buffers.at(m.indices).data.data()+size_t(i)*4,4);check(idx<m.vertex_count,"index out of range");}for(uint32_t i=0;i<m.vertex_count;++i){const auto at=size_t(i)*m.stride;Vertex v;v.position=TransformPointAffine(model,field(b,at,m.position,Vec3{}));v.normal=TryNormalize(*normal*field(b,at,m.normal,Up)).value_or(Up);v.uv=field(b,at,m.uv,Vec2{});v.color=field(b,at,m.color,Vec4{1,1,1,1});for(size_t c=0;c<4;++c)v.color[c]*=d->tint[c];s.batch.vertices.push_back({v,float(l),mapping?1.f:0.f,d->mode==STRATUM_NORMALS?2.f:d->mode==STRATUM_DEPTH?3.f:d->mode!=STRATUM_LIT?1.f:0.f,d->specular,d->shininess});}for(uint32_t i=0;i<count;++i){uint32_t idx=i;if(m.index_count)std::memcpy(&idx,s.buffers.at(m.indices).data.data()+size_t(i)*4,4);s.batch.indices.push_back(base+idx);}if(!s.batch.ranges.empty()&&s.batch.ranges.back().program==graphIndex)s.batch.ranges.back().count+=count;else s.batch.ranges.push_back({first,count,graphIndex});++s.batch.draws;return STRATUM_OK;});}
+    static StratumResult STRATUM_CALL draw(void* p,const StratumDraw* d) noexcept {
+        return drawGraphTextures(p,d,nullptr,0);
+    }
+    static StratumResult STRATUM_CALL drawGraphTextures(void* p,const StratumDraw* d,const StratumRenderHandle* textures,uint32_t extraCount) noexcept {return call(p,[&](Provider& s){check(d&&d->size==sizeof(*d)&&s.recording&&(d->mode==STRATUM_LIT||d->mode==STRATUM_UNLIT||d->mode==STRATUM_WIREFRAME||d->mode==STRATUM_NORMALS||d->mode==STRATUM_DEPTH),"only scene triangle submission supported");const auto& m=s.meshes.at(d->mesh);check(m.topology==STRATUM_TRIANGLES,"line rendering not implemented");const auto& b=s.buffers.at(m.vertices);const uint32_t count=m.index_count?m.index_count:m.vertex_count;check(count%3==0&&s.batch.vertices.size()+m.vertex_count<=2'000'000&&s.batch.indices.size()+count<=6'000'000,"triangle batch limit");Mat4 model;std::copy_n(d->model,16,model.data());auto normal=TryNormalMatrix(model);check(normal.has_value(),"singular model transform");const auto base=static_cast<uint32_t>(s.batch.vertices.size());const auto l=s.layer(d->texture);const auto graphHandle=s.graphHandles.find(d->program);const uint32_t graphIndex=graphHandle==s.graphHandles.end()?0u:graphHandle->second.index;const auto expected=graphIndex?graphHandle->second.extraTextures:0u;
+        check(extraCount<=STRATUM_GRAPH_EXTRA_TEXTURES&&extraCount==expected&&(!extraCount||textures),"graph texture bindings");
+        std::array<uint32_t,STRATUM_GRAPH_EXTRA_TEXTURES> extraLayers{};
+        for(uint32_t slot=0;slot<extraCount;++slot){
+            check(textures[slot]!=0,"missing graph texture binding");
+            extraLayers[slot]=s.layer(textures[slot]);
+        }
+        const bool mapping=graphIndex?graphHandle->second.mapping!=0:d->program!=0;if(d->program&&!graphIndex)check(s.programs.contains(d->program),"unknown program");const auto first=static_cast<uint32_t>(s.batch.indices.size());for(uint32_t i=0;i<count;++i){uint32_t idx=i;if(m.index_count)std::memcpy(&idx,s.buffers.at(m.indices).data.data()+size_t(i)*4,4);check(idx<m.vertex_count,"index out of range");}for(uint32_t i=0;i<m.vertex_count;++i){const auto at=size_t(i)*m.stride;Vertex v;v.position=TransformPointAffine(model,field(b,at,m.position,Vec3{}));v.normal=TryNormalize(*normal*field(b,at,m.normal,Up)).value_or(Up);v.uv=field(b,at,m.uv,Vec2{});v.color=field(b,at,m.color,Vec4{1,1,1,1});for(size_t c=0;c<4;++c)v.color[c]*=d->tint[c];s.batch.vertices.push_back({v,float(l),mapping?1.f:0.f,d->mode==STRATUM_NORMALS?2.f:d->mode==STRATUM_DEPTH?3.f:d->mode!=STRATUM_LIT?1.f:0.f,d->specular,d->shininess});}for(uint32_t i=0;i<count;++i){uint32_t idx=i;if(m.index_count)std::memcpy(&idx,s.buffers.at(m.indices).data.data()+size_t(i)*4,4);s.batch.indices.push_back(base+idx);}if(!s.batch.ranges.empty()&&s.batch.ranges.back().program==graphIndex&&s.batch.ranges.back().extraLayers==extraLayers)s.batch.ranges.back().count+=count;else s.batch.ranges.push_back({first,count,graphIndex,extraLayers});++s.batch.draws;return STRATUM_OK;});}
     static StratumResult STRATUM_CALL end(void* p,uint32_t,uint32_t) noexcept {return call(p,[](Provider& s){check(s.recording,"end without begin");s.recording=false;s.graphSources.clear();s.graphHandles.clear();return STRATUM_OK;});}
     static StratumResult STRATUM_CALL prepare(void* p,const StratumRenderFrame*,const float*,uint32_t,const StratumDraw*,uint32_t) noexcept {return call(p,[](Provider&){return STRATUM_OK;});} // preview direct lighting only, no shadow pass
     static StratumResult STRATUM_CALL grid(void* p,const StratumEditorGridDesc* d) noexcept{return call(p,[&](Provider& s){check(s.recording&&stratum::grid::valid(d),"grid descriptor");s.batch.grid=true;s.batch.gridPlane=d->plane;s.batch.gridStep=d->base_step;return STRATUM_OK;});}
@@ -117,6 +132,7 @@ public:
     static StratumResult STRATUM_CALL unsupportedCaps(void*,StratumGraphicsCaps*) noexcept{return STRATUM_WRONG_STATE;}
     static StratumResult STRATUM_CALL unsupportedStats(void*,StratumGraphicsStats*) noexcept{return STRATUM_WRONG_STATE;}
     static StratumResult STRATUM_CALL unsupportedTime(void*,StratumGpuTime*) noexcept{return STRATUM_NOT_FOUND;}
+    inline static const StratumGraphTextureDrawFunctions graphTextureApi{drawGraphTextures};
     inline static const StratumGraphicsFunctions api{buffer,update,mesh,texture,program,target,resize,destroy,unsupportedPipeline,unsupportedPipelineInfo,unsupportedLighting,prepare,unsupportedLightingInfo,begin,draw,grid,end,unsupportedRead,unsupportedCaps,unsupportedStats,unsupportedTime};
 };
 // RenderDemo's real module implementation is linked into this standalone tool;
@@ -150,7 +166,7 @@ class Gallery {
     template<class T> void add(const char* id,const T& api,void* ctx){services.emplace(id,StratumService{sizeof(StratumService),1,&api,ctx,sizeof(T)});}
     static stratum::world::Json read(const std::filesystem::path& path){std::ifstream f(path,std::ios::binary);if(!f)throw std::runtime_error("Cannot open gallery file");return stratum::world::Json::parse(f);}
 public:
-    Gallery(){host.size=sizeof(host);host.abi_version=STRATUM_ABI_VERSION;host.context=this;host.log=log;host.register_service=reg;host.query_service=query;add(STRATUM_GRAPHICS_ID,Provider::api,&provider);add(STRATUM_GRAPH_PROGRAM_ID,Provider::graphApi,&provider);}
+    Gallery(){host.size=sizeof(host);host.abi_version=STRATUM_ABI_VERSION;host.context=this;host.log=log;host.register_service=reg;host.query_service=query;add(STRATUM_GRAPHICS_ID,Provider::api,&provider);add(STRATUM_GRAPH_PROGRAM_ID,Provider::graphApi,&provider);add(STRATUM_GRAPH_TEXTURE_DRAW_ID,Provider::graphTextureApi,&provider);}
     Gallery(const Gallery&)=delete;Gallery& operator=(const Gallery&)=delete;
     ~Gallery(){if(instance){if(started)demo.stop(instance);demo.shutdown(instance);demo.destroy(instance);}}
     void startDemo(){if(instance)throw std::logic_error("RenderDemo already started");demo.size=sizeof(demo);check(StratumQueryModule(STRATUM_ABI_VERSION,&demo),"RenderDemo query");check(demo.create(&host,&instance),"RenderDemo create");check(demo.initialize(instance),"RenderDemo init");check(demo.start(instance),"RenderDemo start");started=true;}

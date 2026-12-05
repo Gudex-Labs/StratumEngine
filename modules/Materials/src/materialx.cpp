@@ -86,7 +86,9 @@ public:
         document_->setDataLibrary(library);
         if (definition_) {
             graph_->setNodeDefString(definition_->getName());
-            for (size_t i = 0; i < program.bindings.size(); ++i) definition_->addInput(binding_name(i), "color3");
+            for (size_t i = 0; i < program.bindings.size(); ++i) {
+                definition_->addInput(binding_name(i), program.extendedBindings ? "color4" : "color3");
+            }
         }
 
         values_.reserve(program.code.size());
@@ -116,8 +118,12 @@ public:
 
 private:
     mx::NodePtr node(std::string_view category, Type type, const std::string& name) const {
-        const auto def = document_->getDataLibrary()->getNodeDef("ND_" + std::string(category) + "_" + mx_type(type));
-        if (!def) throw std::runtime_error("Missing standard MaterialX NodeDef " + std::string(category));
+        return node_definition("ND_" + std::string(category) + "_" + mx_type(type), name);
+    }
+
+    mx::NodePtr node_definition(const std::string& definition, const std::string& name) const {
+        const auto def = document_->getDataLibrary()->getNodeDef(definition);
+        if (!def) throw std::runtime_error("Missing standard MaterialX NodeDef " + definition);
         return graph_->addNodeInstance(def, name);
     }
 
@@ -150,8 +156,19 @@ private:
             if (exchange_) {
                 const auto& binding = program_.bindings.at(instruction.binding);
                 require(binding.kind == "texture", "MaterialX exchange cannot represent a Stratum procedural preset");
-                auto result = node("image", type, name);
-                result->addInputFromNodeDef("file")->setValueString((*exchange_)(binding.id));
+                const bool channel = instruction.channel >= 0;
+                auto image = node_definition(channel ? "ND_image_color4" : "ND_image_color3", channel ? name + "_image" : name);
+                image->addInputFromNodeDef("file")->setValueString((*exchange_)(binding.id));
+                if (!channel) return image;
+                auto result = node_definition("ND_extract_color4", name);
+                result->setConnectedNode("in", image);
+                result->setInputValue("index", instruction.channel);
+                return result;
+            }
+            if (program_.extendedBindings) {
+                auto result = node_definition(instruction.channel < 0 ? "ND_convert_color4_color3" : "ND_extract_color4", name);
+                result->addInputFromNodeDef("in")->setInterfaceName(binding_name(instruction.binding));
+                if (instruction.channel >= 0) result->setInputValue("index", instruction.channel);
                 return result;
             }
             auto result = node("dot", type, name);
@@ -194,13 +211,14 @@ private:
     const materialx::TextureResolver* exchange_;
 };
 
-std::string sample_argument(SampleSource source, size_t index) {
+std::string sample_argument(SampleSource source, size_t index, bool extended) {
     switch (source) {
     case SampleSource::uniform:
-        return "texture(uMaterialTexture" + std::to_string(index) + ", uv).rgb";
+        return "texture(uMaterialTexture" + std::to_string(index) + ", uv)" + (extended ? "" : ".rgb");
     case SampleSource::sceneOpenGL:
-        return "graphSample(uv)";
+        return extended ? "graphSample(uv, " + std::to_string(index) + ")" : "graphSample(uv)";
     case SampleSource::sceneVulkan:
+        if (extended && index != 0) return "graphMaterialSample(uv, " + std::to_string(index-1) + ")";
         return "sampleColor";
     }
     throw std::logic_error("Unknown texture source");
@@ -221,8 +239,8 @@ std::string generate(const Program& program, const Translation& translation,
     std::string parameters, arguments;
     for (size_t i = 0; i < program.bindings.size(); ++i) {
         if (i != 0) { parameters += ", "; arguments += ", "; }
-        parameters += "vec3 " + graph->getInputSocket(binding_name(i))->getVariable();
-        arguments += sample_argument(source, i);
+        parameters += (program.extendedBindings ? "vec4 " : "vec3 ") + graph->getInputSocket(binding_name(i))->getVariable();
+        arguments += sample_argument(source, i, program.extendedBindings);
     }
 
     if (pbr) {
@@ -245,7 +263,8 @@ std::string generate(const Program& program, const Translation& translation,
         generator->emitLine("return " + base, stage);
     }
     generator->emitScopeEnd(stage);
-    const std::string input = source == SampleSource::sceneVulkan ? "vec3 sampleColor" : "vec2 uv";
+    const std::string input = source == SampleSource::sceneVulkan
+        ? (program.extendedBindings ? "vec4 sampleColor, vec2 uv" : "vec3 sampleColor") : "vec2 uv";
     std::string code = stage.getSourceCode();
     const auto evaluate = "stratumEvaluate(" + arguments + ")";
     code += "vec3 materialBaseColor(" + input + ") { return " + evaluate + (pbr ? ".base" : "") + "; }\n";
@@ -300,7 +319,7 @@ void require_one(const mx::Node& node, const char* port) {
 
 class GraphReader {
 public:
-    explicit GraphReader(const TextureResolver& texture) : texture_(texture) {}
+    GraphReader(const TextureResolver& texture, bool extended) : texture_(texture), extended_(extended) {}
 
     void connect_surface(const mx::InputPtr& port, std::string_view pin) {
         connect(expression_input(port), "output", pin);
@@ -314,7 +333,7 @@ public:
 
     Json finish() {
         nodes_.push_back({{"id", "output"}, {"type", "Output"}, {"x", 720}, {"y", 0}, {"value", nullptr}});
-        Json graph = {{"version", 1}, {"nodes", std::move(nodes_)}, {"links", std::move(links_)}};
+        Json graph = {{"version", extended_ ? 2 : 1}, {"nodes", std::move(nodes_)}, {"links", std::move(links_)}};
         (void)compile_graph(graph);
         return graph;
     }
@@ -366,11 +385,26 @@ private:
             const auto type = data.is_array() ? "VectorParameter" :
                 (node->getAttribute("stratum_parameter") == "true" ? "ScalarParameter" : "Constant");
             add(id, type, data);
-        } else if (category == "image") {
-            const auto file = node->getInput("file");
-            require(node->getType() == "color3" && node->getInputs().size() == 1 && file && file->getType() == "filename" &&
+        } else if (category == "image" || category == "extract") {
+            auto image = node;
+            int channel = -1;
+            if (category == "extract") {
+                const auto input = node->getInput("in"), index = node->getInput("index");
+                require(input && index && !source(index), "Expected a fixed MaterialX texture channel");
+                const auto number = index->getValue();
+                require(number && number->isA<int>(), "Expected a MaterialX channel index");
+                channel = number->asA<int>();
+                image = source(input);
+                require(channel >= 0 && channel < 4 && image && image->getCategory() == "image" && image->getType() == "color4",
+                        "Expected a channel from a MaterialX RGBA texture");
+                extended_ = true;
+            }
+            const auto file = image->getInput("file");
+            require((channel >= 0 || image->getType() == "color3") && image->getInputs().size() == 1 && file && file->getType() == "filename" &&
                     !source(file) && texture_, "Unsupported MaterialX image settings");
-            add(id, "TextureSample", texture_(file->getValueString()));
+            const auto textureId=texture_(file->getValueString());
+            if(channel<0) add(id, "TextureSample", textureId);
+            else add(id, "TextureChannel", {{"texture",textureId},{"channel",std::string(1,texture_channels[channel])}});
         } else if (category == "multiply" || category == "min") {
             auto operation = node;
             if (category == "min") {
@@ -398,6 +432,7 @@ private:
     std::map<std::string, std::string> converted_;
     std::set<std::string> active_, used_;
     size_t expression_=0, literal_=0;
+    bool extended_;
 };
 }
 
@@ -408,6 +443,7 @@ std::string export_graph(const Json& graph, const TextureResolver& texture) {
     const mx::ScopedFloatFormatting formatting(mx::Value::FloatFormatScientific, 8);
     const shader::Translation translation(program, library.definitions, &texture);
     const auto& document = translation.document();
+    if (program.extendedBindings) document->setAttribute("stratum_graph_version", "2");
     const auto& nodes = graph.at("nodes");
     for (size_t i = 0; i < program.code.size(); ++i) {
         const auto& id = program.code[i].node;
@@ -461,7 +497,7 @@ Json import_graph(std::string_view xml, const TextureResolver& texture) {
         surface = node;
     }
     require(bool(surface), "Missing MaterialX Standard Surface");
-    GraphReader reader(texture);
+    GraphReader reader(texture,document->getAttribute("stratum_graph_version")=="2");
     for (const auto& port : surface->getInputs()) {
         const auto& name = port->getName();
         const auto field = std::ranges::find(surfacePorts, name, &decltype(surfacePorts)::value_type::first);
