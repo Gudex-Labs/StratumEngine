@@ -35,16 +35,24 @@ size_t noncomment_children(const mx::Element& element){
     });
 }
 Json port(const mx::ValueElementPtr& p){return {{"name",p->getName()},{"type",p->getType()},{"value",p->getValueString()},{"doc",p->getDocString()}};}
-Json block_report(const mx::VariableBlockMap& blocks){
+Json block_report(const mx::VariableBlockMap& blocks,const std::set<std::string>& dataPorts){
     Json result=Json::array();
     for(const auto& [key,block]:blocks){
         Json ports=Json::array();
-        for(const auto* p:block->getVariableOrder())ports.push_back({{"name",p->getName()},{"variable",p->getVariable()},{"type",p->getType().getName()},{"value",p->getValueString()},{"path",p->getPath()},{"semantic",p->getSemantic()}});
+        for(const auto* p:block->getVariableOrder()){
+            auto value=Json{{"name",p->getName()},{"variable",p->getVariable()},{"type",p->getType().getName()},
+                {"value",p->getValueString()},{"path",p->getPath()},{"semantic",p->getSemantic()}};
+            if(p->getType().getName()=="filename"&&dataPorts.contains(p->getPath()))value["linearData"]=true;
+            ports.push_back(std::move(value));
+        }
         result.push_back({{"key",key},{"name",block->getName()},{"instance",block->getInstance()},{"ports",std::move(ports)}});
     }
     std::sort(result.begin(),result.end(),[](const Json& a,const Json& b){return a.at("key")<b.at("key");});return result;
 }
-Json stage_report(const mx::ShaderStage& stage){return {{"uniforms",block_report(stage.getUniformBlocks())},{"inputs",block_report(stage.getInputBlocks())},{"outputs",block_report(stage.getOutputBlocks())}};}
+Json stage_report(const mx::ShaderStage& stage,const std::set<std::string>& dataPorts){
+    return {{"uniforms",block_report(stage.getUniformBlocks(),dataPorts)},
+        {"inputs",block_report(stage.getInputBlocks(),dataPorts)},{"outputs",block_report(stage.getOutputBlocks(),dataPorts)}};
+}
 }
 struct Library::Impl {
     mx::DocumentPtr library=mx::createDocument();
@@ -151,7 +159,16 @@ Json Library::catalog(unsigned offset,unsigned count) const {
 }
 Json Library::generate(std::string_view xml) const {
     std::vector<std::string> textures;auto doc=impl_->parse(xml,textures);mx::NodePtr mat;
-    for(const auto& n:doc->getNodes())if(n->getType()=="material")mat=n;
+    std::set<std::string> dataPorts;
+    for(const auto& node:doc->getNodes()){
+        const auto& type=node->getType();
+        if(type=="material")mat=node;
+        // Color nodes retain their imported color space. Scalar and vector image nodes consume numeric data.
+        const auto file=node->getInput("file");
+        if(file&&(type=="float"||type=="vector2"||type=="vector3"||type=="vector4")&&
+            (node->getCategory()=="image"||node->getCategory()=="tiledimage"))
+            dataPorts.insert(file->getNamePath());
+    }
     // ShaderGen supports more than this runtime. Reject unsupported surface/pass
     // contracts at submission, not at document authoring or source inspection.
     std::string previewUnsupported;
@@ -171,7 +188,9 @@ Json Library::generate(std::string_view xml) const {
         mx::HwShaderGenerator::bindLightShader(*light,1,context);
         auto shader=generator->generate("stratum_materialx",mat,context);require(bool(shader),"MaterialX shader generation failed");
         const auto& vs=shader->getSourceCode(mx::Stage::VERTEX);const auto& fs=shader->getSourceCode(mx::Stage::PIXEL);require(!vs.empty()&&!fs.empty()&&vs.size()+fs.size()<=400000,"MaterialX generated shader size exceeded");
-        result[backend==0?"openGL":"vulkan"]={{"vertex",vs},{"fragment",fs},{"vertexInterface",stage_report(shader->getStage(mx::Stage::VERTEX))},{"fragmentInterface",stage_report(shader->getStage(mx::Stage::PIXEL))}};
+        result[backend==0?"openGL":"vulkan"]={{"vertex",vs},{"fragment",fs},
+            {"vertexInterface",stage_report(shader->getStage(mx::Stage::VERTEX),dataPorts)},
+            {"fragmentInterface",stage_report(shader->getStage(mx::Stage::PIXEL),dataPorts)}};
     }
     return result;
 }

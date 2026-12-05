@@ -33,6 +33,10 @@ inline Geometry plane() {
     face(m,{0,0,-0.4f},500*Forward,500*Left,Up,10);
     return m;
 }
+inline Mat4 materialStageTransform(bool flat) {
+    return Translation({0,0,flat?-1.f:-50.f})*Scale({.22f,.22f,1.f});
+}
+inline constexpr Vec4 materialStageColor{.11f,.11f,.11f,1.f};
 inline Geometry sphere() {
     constexpr uint32_t rings=24,sectors=40,stride=sectors+1;
     Geometry m;

@@ -106,14 +106,17 @@ Json thumbnail(ModuleManager& m,const Json& args,uint64_t tag,bool materialPrevi
     const char* backend="OpenGL";const char* execution="descriptor";std::vector<uint8_t> rgba;
     uint32_t mxCompiled{};
     if(materialPreview&&args.contains("materialx")){
-        if(!args.is_object()||args.size()!=2u+args.contains("camera")+args.contains("xml"))
+        if(!args.is_object()||args.size()!=2u+args.contains("camera")+args.contains("xml")+args.contains("stage"))
             throw std::invalid_argument("Expected MaterialX asset ID, preview primitive, optional camera and draft");
         const auto id=args.at("materialx").get<std::string>();if(id.empty()||id.size()>63)throw std::invalid_argument("Invalid MaterialX ID");
-        std::optional<StratumDemoMaterialView> camera;
+        std::optional<StratumDemoMaterialStudioView> camera;
+        const bool stage=args.value("stage",false);
+        if(stage&&!args.contains("camera"))throw std::invalid_argument("Material stage requires a preview camera");
         if(args.contains("camera")){
             const auto& c=args.at("camera");if(!c.is_object()||c.size()!=7)throw std::invalid_argument("Invalid MaterialX camera");
             auto n=[&](const char* key){const auto& v=c.at(key);if(!v.is_number())throw std::invalid_argument("Invalid camera value");return v.get<float>();};
-            camera=StratumDemoMaterialView{sizeof(StratumDemoMaterialView),n("yaw"),n("pitch"),n("distance"),n("panX"),n("panY"),n("lightYaw"),n("background")};
+            camera=StratumDemoMaterialStudioView{{sizeof(StratumDemoMaterialStudioView),n("yaw"),n("pitch"),n("distance"),
+                n("panX"),n("panY"),n("lightYaw"),n("background")},stage?1u:0u};
         }
         Json generation={{"id",id}};
         if(args.contains("xml")){
@@ -123,12 +126,12 @@ Json thumbnail(ModuleManager& m,const Json& args,uint64_t tag,bool materialPrevi
         }
         const auto report=service_request<StratumAssetsFunctions>(m,STRATUM_ASSETS_ID,{{"command","materialxGenerate"},{"args",generation}});
 #ifdef STRATUM_VULKAN_EDITOR
-        if(vkPreview){size=editor::VulkanMaterialPreview::side;backend="Vulkan";rgba=vkPreview->renderMaterialX(m,primitive,report,camera?&*camera:nullptr,mxCompiled);}
+        if(vkPreview){size=editor::VulkanMaterialPreview::side;backend="Vulkan";rgba=vkPreview->renderMaterialX(m,primitive,report,camera?&camera->base:nullptr,mxCompiled,stage);}
         else
 #endif
         {
             const auto text=report.dump();const auto preview=get<StratumDemoMxPreviewFunctions>(m,STRATUM_DEMO_MX_PREVIEW_ID);
-            require(preview.api->render(preview.ctx,primitive,text.data(),static_cast<uint32_t>(text.size()),camera?&*camera:nullptr,tag,&target,&mxCompiled),"Render native MaterialX preview");
+            require(preview.api->render(preview.ctx,primitive,text.data(),static_cast<uint32_t>(text.size()),camera?&camera->base:nullptr,tag,&target,&mxCompiled),"Render native MaterialX preview");
         }
         execution="materialx";
     }else if(materialPreview){

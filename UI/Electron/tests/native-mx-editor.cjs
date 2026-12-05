@@ -113,8 +113,23 @@ async function run() {
       select.value = option;
       select.dispatchEvent(new Event('change', {bubbles: true}));
     }, label, value);
-    const baseline = await until(pixels, 'Native preview did not render');
+    await until(pixels, 'Native preview did not render');
     await until(() => evaluate(() => !!document.querySelector('.mxg-node[data-category="standard_surface"]')), 'NodeDef catalog did not load');
+    const beforeOrbit=await pixels();
+    await evaluate(()=>{
+      const viewport=document.querySelector('.mx-preview');
+      viewport.setPointerCapture=()=>{};
+      viewport.dispatchEvent(new PointerEvent('pointerdown',{pointerId:1,button:0,clientX:100,clientY:100,bubbles:true}));
+      viewport.dispatchEvent(new PointerEvent('pointermove',{pointerId:1,buttons:1,clientX:195,clientY:117,bubbles:true}));
+    });
+    await until(async()=>await pixels()!==beforeOrbit,'Orbit preview did not render while the pointer was still held');
+    await evaluate(()=>{
+      const viewport=document.querySelector('.mx-preview');
+      viewport.dispatchEvent(new PointerEvent('pointerup',{pointerId:1,button:0,clientX:195,clientY:117,bubbles:true}));
+    });
+    await click('Reset Camera');
+    await until(async()=>await pixels()===beforeOrbit,'Studio orbit did not restore the original view');
+    const baseline=beforeOrbit;
 
     await add('Image Texture', texture.id);
     await choose('image output mode','color4');
@@ -232,10 +247,70 @@ async function run() {
     const repaired=await assets.native('materialxRead',{id:linked.id});
     assert.match(repaired.xml, /name="base_color" type="color3" nodename="base_color_map"/);
     assert.doesNotMatch(repaired.xml, /name="base" type="float" nodename="base_color_map"/);
+    const colorFrame=await pixels();
+    await choose('Preview shading','roughness');
+    await until(async()=>await pixels()!==colorFrame&&/document saved/.test(await status()),'Roughness view did not update');
+    const roughnessColor=sample(await pixels());
+    assert.ok(roughnessColor.every(channel=>Math.abs(channel-196)<=3),
+      `Roughness channel preview should show the authored 0.55 value: ${roughnessColor}`);
     const camera={yaw:-130,pitch:32,distance:350,panX:0,panY:0,lightYaw:-140,background:.03};
     const studio=sample((await bridge.request('materialThumbnail',{materialx:linked.id,primitive:'sphere',camera})).url);
     assert.ok(studio[0]>studio[1]+25&&studio[0]>studio[2]+25, `Studio view should retain brick color: ${studio}`);
+    const preview=async(primitive,scene,xml,view=camera)=>bridge.request('materialThumbnail',{
+      materialx:linked.id,primitive,camera:view,...(scene?{stage:true}:{}),...(xml?{xml}:{})});
+    assert.notEqual((await preview('sphere',true)).url,(await preview('sphere',false)).url,
+      'The preview stage must render behind the object');
+    const neutral=path.join(directory,'Roughness.bmp');
+    const greyPixels=brickBitmap();
+    greyPixels.fill(128,54);
+    fs.writeFileSync(neutral,greyPixels);
+    const greyTexture=(await assets.native('importTexture',{folder:'',source:neutral})).find(item=>item.path==='Roughness.stratumtexture');
+    assert.equal(greyTexture.texture.format,1);
+    const materialXml=(inputs,nodes='')=>`<materialx version="1.39">${nodes}<standard_surface name="surface" type="surfaceshader">${inputs}</standard_surface>
+      <surfacematerial name="material" type="material"><input name="surfaceshader" type="surfaceshader" nodename="surface"/></surfacematerial></materialx>`;
+    const image=(name,type)=>`<image name="${name}" type="${type}"><input name="file" type="filename" value="${greyTexture.id}"/></image>`;
+    const unlit='<input name="base" type="float" value="0"/><input name="emission" type="float" value="1"/><input name="specular" type="float" value="0"/>';
+    const asColor=materialXml(unlit+'<input name="emission_color" type="color3" nodename="color"/>',image('color','color3'));
+    const asData=materialXml(unlit+'<input name="emission_color" type="color3" nodename="adapt"/>',image('data','float')+
+      '<convert name="adapt" type="color3" nodedef="ND_convert_float_color3"><input name="in" type="float" nodename="data"/></convert>');
+    const srgb=sample((await preview('sphere',false,asColor)).url)[0];
+    const data=sample((await preview('sphere',false,asData)).url)[0];
+    assert.ok(Math.abs(srgb-128)<=3&&Math.abs(data-188)<=3,`Data map must preserve numeric 0.5 (sRGB ${srgb}, data ${data})`);
+    const mixed=materialXml(unlit+'<input name="emission_color" type="color3" nodename="blend"/>',
+      image('color','color3')+image('data','float')+
+      '<convert name="adapt" type="color3" nodedef="ND_convert_float_color3"><input name="in" type="float" nodename="data"/></convert>'+
+      '<mix name="blend" type="color3" nodedef="ND_mix_color3"><input name="bg" type="color3" nodename="color"/>'+
+      '<input name="fg" type="color3" nodename="adapt"/><input name="mix" type="float" value="0.5"/></mix>');
+    const shared=sample((await preview('sphere',false,mixed)).url)[0];
+    assert.ok(Math.abs(shared-161)<=3,`The same asset needs separate color and data samplers in one shader: ${shared}`);
+    const gloss=roughness=>materialXml('<input name="base_color" type="color3" value="0, 0, 0"/>'+
+      `<input name="specular_roughness" type="float" value="${roughness}"/>`);
+    const reflectionCamera={...camera,yaw:0,pitch:63,lightYaw:180};
+    const smooth=sample((await preview('plane',false,gloss(.07),reflectionCamera)).url)[0];
+    const rough=sample((await preview('plane',false,gloss(1),reflectionCamera)).url)[0];
+    assert.ok(smooth>rough+20,`Roughness 1 must broaden the highlight (smooth ${smooth}, rough ${rough})`);
+    await click('Parameters');await click('Add parameter');
+    const parameterName='Brick roughness';
+    await evaluate(value=>{
+      const input=document.querySelector('[aria-label="Parameter name"]');
+      input.value=value;
+      input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+    },parameterName);
+    await until(()=>evaluate(()=>[...document.querySelectorAll('.mxg-node strong')].some(node=>node.textContent==='Brick roughness')),
+      'Parameter rename did not reach the graph');
+    await link('parameter output out','surface input specular_roughness');
+    await link('parameter output out','surface input specular');
+    await link('parameter output out','surface input metalness');
+    await click('Surface');await click('Set Metallic to 0');await click('Graph');
+    await click('Save & Preview');
+    await until(async()=>/document saved/.test(await status()),'Shared parameter did not save');
+    const parameter=await assets.native('materialxRead',{id:linked.id});
+    assert.match(parameter.xml,/uiname="Brick roughness"/);
+    assert.equal((parameter.xml.match(/nodename="parameter"/g)||[]).length,2,'Two inputs share one named parameter');
     if(process.env.STRATUM_MX_TEST_CAPTURE){
+      await click('Parameters');
+      await choose('Preview shading','lit');
+      await until(async()=>/document saved/.test(await status()),'Studio preview did not return');
       await click('Fit');
       await editor.window.webContents.capturePage();
       await delay(300);
@@ -249,7 +324,7 @@ async function run() {
     const undone=await world('undo');
     assert.ok(undone.entities.every(entity=>!entity.components.mesh.materialAsset),'One undo restores both meshes');
     editor.window.close();await pending;
-    console.log(`PASS ${backend} MaterialX authoring, independent windows, atomic assignment and diffuse repair: ${grey} → ${red} (studio ${studio})`);
+    console.log(`PASS ${backend} MaterialX orbit, stage, shared parameter and assignment. Color ${grey} → ${red}, data ${srgb} → ${data}, specular peak ${smooth} → ${rough}.`);
   } finally {
     if (editor.active) editor.window.destroy();
     if (textureEditor.active) textureEditor.window.destroy();

@@ -18,7 +18,7 @@ public:
             return gpu_->materialFrame(std::move(batch),side);
         }catch(...){reset();throw;}
     }
-    std::vector<uint8_t> renderMaterialX(ModuleManager& manager,uint32_t primitive,const nlohmann::json& report,const StratumDemoMaterialView* view,uint32_t& compiled){
+    std::vector<uint8_t> renderMaterialX(ModuleManager& manager,uint32_t primitive,const nlohmann::json& report,const StratumDemoMaterialView* view,uint32_t& compiled,bool stage){
         // Capture native geometry and resource IDs via the already accepted RenderDemo path.
         // A CPU capture is not a shader execution; compiled is set only by the actual Vulkan pipeline.
         if(!scene_){auto scene=std::make_unique<vkpreview::Gallery>();scene->attach([&manager](const char* id,uint32_t version,StratumService& out){return manager.query(id,version,out);});scene_=std::move(scene);}
@@ -26,7 +26,7 @@ public:
         try{
             gpu_.reset(); // At most one extra Vulkan preview device.
             if(!mxGpu_){auto gpu=std::make_unique<vkpreview::gpu::Preview>(nullptr,false,GetEnvironmentVariableW(L"STRATUM_VULKAN_VALIDATION",nullptr,0)>0);gpu->initMaterial();mxGpu_=std::move(gpu);}
-            return mxGpu_->materialXFrame(report,captured,side,compiled);
+            return mxGpu_->materialXFrame(report,captured,side,compiled,stage,primitive==STRATUM_WORLD_PLANE);
         }catch(...){mxGpu_.reset();throw;}
     }
 };

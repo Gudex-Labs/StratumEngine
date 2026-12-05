@@ -12,6 +12,8 @@ typedef struct StratumTextureAssetFunctions {
 } StratumTextureAssetFunctions;
 
 #define STRATUM_TEXTURE_IMAGE_VERSION 2u
+/* Same reply as v2, with RGBA8 interpreted as data before resizing or uploading. */
+#define STRATUM_TEXTURE_DATA_VERSION 3u
 #define STRATUM_TEXTURE_MAX_SIDE 8192u
 enum { STRATUM_TEXTURE_SRGBA8=1, STRATUM_TEXTURE_LINEAR_RGBA8, STRATUM_TEXTURE_LINEAR_RGBA16F };
 /* Tightly packed, bottom row first, with straight alpha. Valid during reply. */

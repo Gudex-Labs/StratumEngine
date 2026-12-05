@@ -583,7 +583,7 @@ class Preview {
         std::array<VkClearValue,2> clear{};std::copy_n(batch_.clear,4,clear[0].color.float32);clear[1].depthStencil={1,0};auto rp=vkinfo<VkRenderPassBeginInfo>(VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO);rp.renderPass=pass_;rp.framebuffer=sceneFramebuffer_;rp.renderArea={{0,0},sceneExtent_};rp.clearValueCount=static_cast<uint32_t>(clear.size());rp.pClearValues=clear.data();vkCmdBeginRenderPass(cmd_,&rp,VK_SUBPASS_CONTENTS_INLINE);
         vkCmdBindPipeline(cmd_,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline_);VkViewport viewport{0,0,float(sceneExtent_.width),float(sceneExtent_.height),0,1};VkRect2D scissor{{0,0},sceneExtent_};vkCmdSetViewport(cmd_,0,1,&viewport);vkCmdSetScissor(cmd_,0,1,&scissor);
 #ifdef STRATUM_VULKAN_EDITOR
-        if(mxRendering_){recordMx();}else
+        if(mxRendering_){recordMx();vkCmdBindPipeline(cmd_,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline_);}
 #endif
         {
         if(sky_&&!ortho){vkCmdBindPipeline(cmd_,VK_PIPELINE_BIND_POINT_GRAPHICS,skyPipeline_);vkCmdBindDescriptorSets(cmd_,VK_PIPELINE_BIND_POINT_GRAPHICS,layout_,0,1,&descriptor_,0,nullptr);vkCmdDraw(cmd_,3,1,0,0);vkCmdBindPipeline(cmd_,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline_);}
@@ -656,7 +656,7 @@ public:
         vkUnmapMemory(device_,pixels_.memory);return rgba;
     }
 #ifdef STRATUM_VULKAN_EDITOR
-    std::vector<uint8_t> materialXFrame(const mxvk::Json& report,const MxCapture& draw,uint32_t side,uint32_t& compiled){
+    std::vector<uint8_t> materialXFrame(const mxvk::Json& report,const MxCapture& draw,uint32_t side,uint32_t& compiled,bool stage,bool flat){
         require(offscreenMaterial_&&side==384&&!draw.indices.empty()&&!draw.vertices.empty(),"Invalid MaterialX Vulkan preview");
         require(report.at("compiler")=="MaterialX ShaderGen"&&report.at("execution")=="not-executed"&&report.at("previewCompatibility").at("opaqueStandardSurface")==true,"Unsupported MaterialX Vulkan preview contract");
         VK(vkWaitForFences(device_,1,&fence_,VK_TRUE,timeoutNs));collectTime();
@@ -666,7 +666,19 @@ public:
         if(!mxPipeline_||vertex!=mxPipeline_->vertex||fragment!=mxPipeline_->fragment){
             auto replacement=buildMxPipeline(vertex,fragment);if(mxPipeline_)freeMxPipeline(*mxPipeline_);mxPipeline_=std::move(replacement);compiled=1;
         }
-        updateMxResources(report,draw);batch_.vp=draw.vp;batch_.cameraEye=draw.eye;batch_.sun=draw.light;std::copy_n(draw.clear.data(),4,batch_.clear);
+        Batch scene;
+        scene.sun=draw.light;std::copy_n(draw.clear.data(),4,scene.clear);
+        if(stage){
+            auto geometry=demo::plane();
+            const auto transform=stratum::preview_geometry::materialStageTransform(flat);
+            for(auto& point:geometry.vertices){
+                point.position=TransformPointAffine(transform,point.position);
+                point.color=stratum::preview_geometry::materialStageColor;
+            }
+            appendPreview(scene,geometry);
+        }
+        externalFrame(std::move(scene),draw.vp,draw.eye,side,side,false,false,true,false,0,PreviewOverlay{});
+        updateMxResources(report,draw);
         mxRendering_=true;
         try{record(images_.front());mxRendering_=false;}catch(...){mxRendering_=false;throw;}
         VK(vkResetFences(device_,1,&fence_));auto sub=vkinfo<VkSubmitInfo>(VK_STRUCTURE_TYPE_SUBMIT_INFO);sub.commandBufferCount=1;sub.pCommandBuffers=&cmd_;VK(vkQueueSubmit(queue_,1,&sub,fence_));timestampPending_=timestamps_!=VK_NULL_HANDLE;

@@ -507,7 +507,7 @@ StratumResult Registry::texture(const char* raw,StratumTextureReply cb,void* use
         return out.callback(out.user,pixels.data(),static_cast<uint32_t>(pixels.size()));
     },&reply);
 }
-StratumResult Registry::image(const char* raw,StratumTextureImageReply cb,void* user){
+StratumResult Registry::image(const char* raw,StratumTextureImageReply cb,void* user,bool linearData){
     if(!raw||!cb)return STRATUM_INVALID;
     const std::string id(raw);
     if(!materials::valid_texture_id(id)||id.empty()||!id.starts_with(project_+":"))return STRATUM_NOT_FOUND;
@@ -517,12 +517,16 @@ StratumResult Registry::image(const char* raw,StratumTextureImageReply cb,void* 
                                            static_cast<uint32_t>(image.pixels.size()),image.pixels.data()};
             return cb(user,&view);
         };
-        auto it=textureCache_.find(id);
+        const auto key=std::pair{id,linearData};
+        auto it=textureCache_.find(key);
         if(it==textureCache_.end()){
             const auto asset=resolve({{"id",id}});if(asset.at("kind")!="texture")return STRATUM_NOT_FOUND;
             const auto file=wide(asset.at("absolute").get<std::string>());Guard guard;guard.chain(file.parent_path());
             const auto a=attributes(file);need(a!=INVALID_FILE_ATTRIBUTES&&!(a&FILE_ATTRIBUTE_DIRECTORY),"Missing texture");
-            auto image=prepare_texture(read_texture(file));
+            auto image=read_texture(file);
+            if(linearData&&image.info.format==STRATUM_TEXTURE_SRGBA8)
+                image.info.format=STRATUM_TEXTURE_LINEAR_RGBA8;
+            image=prepare_texture(std::move(image));
             constexpr size_t budget=64u*1024*1024;
             const auto bytes=image.pixels.size();
             if(bytes>budget)return send(image);
@@ -530,7 +534,7 @@ StratumResult Registry::image(const char* raw,StratumTextureImageReply cb,void* 
                 textureCacheBytes_-=textureCache_.begin()->second.pixels.size();
                 textureCache_.erase(textureCache_.begin());
             }
-            it=textureCache_.emplace(id,std::move(image)).first;
+            it=textureCache_.emplace(key,std::move(image)).first;
             textureCacheBytes_+=bytes;
         }
         return send(it->second);

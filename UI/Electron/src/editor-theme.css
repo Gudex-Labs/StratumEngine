@@ -1,0 +1,21 @@
+:root {
+  font-family: "Segoe UI", Arial, sans-serif;
+  font-size: 14px;
+  font-weight: 400;
+  color: #dedede;
+  background: #111;
+  color-scheme: dark;
+  --shell: #171717;
+  --titlebar: #181818;
+  --panel: #202020;
+  --toolbar: #262626;
+  --panel-bar: #151515;
+  --input: #111;
+  --line: #101010;
+  --control-border: #3b3b3b;
+  --raised: #303030;
+  --text: #dedede;
+  --muted: #a0a0a0;
+  --selection: #405c78;
+  --accent: #167ed1;
+}

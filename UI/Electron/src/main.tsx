@@ -1,5 +1,6 @@
 import React, {useState,useEffect,useRef} from 'react';
 import {createRoot} from 'react-dom/client';
+import './editor-theme.css';
 import './style.css';
 import {ProjectManager,ProjectSettings,ProjectGlyph,WindowControls,type Project,type ProjectAPI,type Session} from './ProjectManager';
 import {matchesCommand,stepCommand} from './commands';

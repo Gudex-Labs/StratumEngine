@@ -75,14 +75,16 @@ class MxEditorWindow {
     s.document={...s.document,xml:result.xml,originalXml:result.xml};s.listing=result.items;s.dirty=false;return s.document;
    }
    if(action==='preview'){
-    if(!args||Object.keys(args).some(key=>!['primitive','camera','xml'].includes(key))||
+    if(!args||Object.keys(args).some(key=>!['primitive','camera','xml','stage'].includes(key))||
        !['sphere','cube','plane'].includes(args.primitive)||
+       (args.stage!==undefined&&typeof args.stage!=='boolean')||
        (args.xml!==undefined&&(typeof args.xml!=='string'||Buffer.byteLength(args.xml)>12000||!args.xml.trim())))
         throw Error('Invalid MaterialX preview request');
     const camera=args.camera;
     if(!camera||Object.keys(camera).length!==7||!['yaw','pitch','distance','panX','panY','lightYaw','background'].every(k=>Number.isFinite(camera[k])))throw Error('Invalid MaterialX camera');
     const frame=validateMaterialPreview(await s.owner.bridge.request('materialThumbnail',{
-      materialx:s.asset.id,primitive:args.primitive,camera,...(args.xml!==undefined?{xml:args.xml}:{})}));
+      materialx:s.asset.id,primitive:args.primitive,camera,...(args.xml!==undefined?{xml:args.xml}:{}),
+      ...(args.stage?{stage:true}:{})}));
     if(!trusted()||frame.execution!=='materialx')throw Error('Expected native MaterialX preview');return frame;
    }
    throw Error('Unknown MaterialX editor command');

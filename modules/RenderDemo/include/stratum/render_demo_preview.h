@@ -17,6 +17,11 @@ typedef struct StratumDemoMaterialView {
     uint32_t size;
     float yaw,pitch,distance,pan_x,pan_y,light_yaw,background;
 } StratumDemoMaterialView;
+/* Optional size-tagged extension for the MaterialX preview. */
+typedef struct StratumDemoMaterialStudioView {
+    StratumDemoMaterialView base;
+    uint32_t stage;
+} StratumDemoMaterialStudioView;
 typedef struct StratumDemoMaterialViewFunctions {
     StratumResult (STRATUM_CALL *render)(void*,uint32_t primitive,uint32_t material,const float* tint,const char* texture,const StratumDemoMaterialView*,uint64_t tag,StratumRenderHandle*);
 } StratumDemoMaterialViewFunctions;

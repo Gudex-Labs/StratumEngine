@@ -43,6 +43,11 @@ StratumResult STRATUM_CALL get_image(void* ctx,const char* id,StratumTextureImag
     return stratum::sdk::guard(s.host,[&]{return s.registry.image(id,cb,user);});
 }
 constexpr StratumTextureImageFunctions image_api{revision,get_image};
+StratumResult STRATUM_CALL get_data_image(void* ctx,const char* id,StratumTextureImageReply cb,void* user) noexcept {
+    auto& s=*static_cast<State*>(ctx);if(s.owner!=std::this_thread::get_id())return STRATUM_WRONG_STATE;
+    return stratum::sdk::guard(s.host,[&]{return s.registry.image(id,cb,user,true);});
+}
+constexpr StratumTextureImageFunctions data_image_api{revision,get_data_image};
 StratumResult STRATUM_CALL get_texture_settings(void* ctx,const char* id,StratumTextureSettings* out) noexcept {
     auto& s=*static_cast<State*>(ctx);if(s.owner!=std::this_thread::get_id())return STRATUM_WRONG_STATE;
     return stratum::sdk::guard(s.host,[&]{return s.registry.texture_settings(id,out);});
@@ -89,6 +94,9 @@ StratumResult init(void* ctx) noexcept {
     const StratumService image{sizeof(image),STRATUM_TEXTURE_IMAGE_VERSION,&image_api,&s,sizeof(image_api)};
     const auto imageRegistered=s.host->register_service(s.host->context,STRATUM_TEXTURE_ASSET_ID,&image,&token);
     if(imageRegistered!=STRATUM_OK)return imageRegistered;
+    const StratumService dataImage{sizeof(dataImage),STRATUM_TEXTURE_DATA_VERSION,&data_image_api,&s,sizeof(data_image_api)};
+    const auto dataRegistered=s.host->register_service(s.host->context,STRATUM_TEXTURE_ASSET_ID,&dataImage,&token);
+    if(dataRegistered!=STRATUM_OK)return dataRegistered;
     const StratumService settings{sizeof(settings),1,&settings_api,&s,sizeof(settings_api)};
     const auto settingsRegistered=s.host->register_service(s.host->context,STRATUM_TEXTURE_SETTINGS_ID,&settings,&token);
     if(settingsRegistered!=STRATUM_OK)return settingsRegistered;

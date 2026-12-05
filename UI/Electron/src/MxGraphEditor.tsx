@@ -1,13 +1,16 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
+import {createPortal} from 'react-dom';
 import type {CSSProperties, PointerEvent as ReactPointerEvent} from 'react';
 import {canEditPort, canInsert, changeImageOutput, connect, copyNodes, deleteNodes, editInput, imageOutputs, insertNode,
-  linkIssue, moveNodes, pasteNodes, readCommentBoxes, readGraph, removeCommentBox, useImageAsBaseColor, writeCommentBox} from './mx-graph';
+  linkIssue, moveNodes, parameterTypes, pasteNodes, readCommentBoxes, readGraph, removeCommentBox, renameParameter,
+  useImageAsBaseColor, writeCommentBox} from './mx-graph';
 import type {CommentBox, Definition, Endpoint, GraphNode, Input, Point} from './mx-graph';
 import './mx-graph.css';
 
 export type GraphTexture = {id: string; name: string; path: string; texture?: {format: number}};
 type Props = {xml: string; definitions: Definition[]; textures: GraphTexture[]; disabled: boolean;
   onChange: (xml: string) => void; onError: (error: string) => void;
+  inspectorHost: HTMLElement | null; onShowSurface:()=>void;
   thumbnail: (id: string) => Promise<string | null>};
 type View = Point & {zoom: number};
 type Gesture = {kind: 'pan' | 'move' | 'select'; from: Point; view: View;
@@ -100,7 +103,7 @@ function InspectorInput({node, port, textures, disabled, update}: {
 }
 
 export function MxGraphEditor(props: Props) {
-  const {xml, definitions, textures, disabled, onChange, onError, thumbnail} = props;
+  const {xml, definitions, textures, disabled, onChange, onError, thumbnail, inspectorHost, onShowSurface} = props;
   const model = useMemo(() => {
     try {return {nodes: readGraph(xml, definitions), comments: readCommentBoxes(xml), error: ''};}
     catch (error) {return {nodes: [], comments: [], error: (error as Error).message};}
@@ -112,6 +115,9 @@ export function MxGraphEditor(props: Props) {
   const [pending, setPending] = useState<Endpoint>();
   const [cursor, setCursor] = useState<Point>();
   const [search, setSearch] = useState<Search>();
+  const [library, setLibrary] = useState<'nodes'|'parameters'|null>('nodes');
+  const [libraryQuery, setLibraryQuery] = useState('');
+  const [parameterType, setParameterType] = useState('float');
   const [snap, setSnap] = useState(true);
   const [thumb, setThumb] = useState<{id: string; url: string}>();
   const [commentMove, setCommentMove] = useState<CommentBox>();
@@ -131,6 +137,8 @@ export function MxGraphEditor(props: Props) {
     surface?.inputs.some(port => port.name === 'base' && port.source?.node === focused.id);
   const isBaseColor = focused?.category === 'image' &&
     surface?.inputs.some(port => port.name === 'base_color' && port.source?.node === focused.id);
+  const sharedMetalSource=surface?.inputs.find(port=>port.name==='metalness')?.source?.node;
+  const linkedMetalAndRough=!!sharedMetalSource&&sharedMetalSource===surface?.inputs.find(port=>port.name==='specular_roughness')?.source?.node;
   const area = bounds(layout);
   const byId = new Map(layout.map(node => [node.id, node]));
   const compatible = useMemo(() => {
@@ -297,7 +305,7 @@ export function MxGraphEditor(props: Props) {
     setDragging(undefined); setBox(undefined);
     if (cancel) setPending(undefined);
   }
-  function add(definition: Definition, at: Point, texture?: string) {
+  function add(definition: Definition, at: Point, texture?: string, parameter=false) {
     update(() => {
       const origin = graphPoint(at, view);
       const height = header + (definition.inputs.length + definition.outputs.length) * row + 7;
@@ -310,7 +318,7 @@ export function MxGraphEditor(props: Props) {
       for (let index = 1; index <= layout.length && overlaps(position); index++) {
         position = {x: originX - (index % 3) * 224, y: originY + Math.floor(index / 3) * 240};
       }
-      const result = insertNode(xml, definition, position, texture);
+      const result = insertNode(xml, definition, position, texture, parameter);
       setSelected(new Set([result.id])); setSearch(undefined); setPending(undefined);
       const element = canvas.current!;
       if (position.x * view.zoom + view.x < 10 || position.y * view.zoom + view.y < 10 ||
@@ -334,6 +342,22 @@ export function MxGraphEditor(props: Props) {
     includes(`${title(definition.category)} ${definition.type} ${definition.id} ${definition.group}`));
   const found = layout.filter(node => includes(`${node.id} ${title(node.category)}`));
   const sourceNode = pending && byId.get(pending.node);
+  const libraryNodes = definitions.filter(definition=>canInsert(definition)&&
+    (definition.category!=='image'||definition.id==='ND_image_color3')&&
+    `${title(definition.category)} ${definition.group} ${definition.type}`.toLowerCase().includes(libraryQuery.toLowerCase().trim()));
+  const parameterNodes = layout.filter(node=>node.parameterName);
+  function focusNode(node:GraphNode){
+    setSelected(new Set([node.id]));
+    center({x:node.at.x+width/2,y:node.at.y+nodeHeight(node)/2});
+    canvas.current?.focus();
+  }
+  function libraryAdd(definition:Definition,parameter=false){
+    const element=canvas.current;
+    if(!element)return;
+    const at={x:element.clientWidth/2,y:element.clientHeight/2};
+    if(definition.category==='image')setSearch({kind:'add',at,query:'',image:definition});
+    else add(definition,at,undefined,parameter);
+  }
 
   if (model.error) return <section className="mxg-error" role="status">{model.error}</section>;
   return <div className="mxg-workspace">
@@ -353,8 +377,10 @@ export function MxGraphEditor(props: Props) {
         <button disabled={disabled || selectedNodes.length < 3} onClick={() => aligned('distribute')}>Distribute</button>
         <button disabled={disabled} onClick={clean}>Remove Unused</button>
       </div></details>
+      <button aria-pressed={library==='nodes'} onClick={()=>setLibrary(value=>value==='nodes'?null:'nodes')}>Palette</button>
+      <button aria-pressed={library==='parameters'} onClick={()=>setLibrary(value=>value==='parameters'?null:'parameters')}>Parameters</button>
     </div>
-    <div className="mxg-body">
+    <div className={library?'mxg-body mxg-library-open':'mxg-body'}>
       <div ref={canvas} className="mxg-canvas" tabIndex={0} role="region" aria-label="MaterialX node graph"
         style={{'--grid-step': `${32 * view.zoom}px`, '--grid-x': `${view.x}px`, '--grid-y': `${view.y}px`} as CSSProperties}
         onPointerDown={event => begin(event)} onPointerMove={move} onPointerUp={event => end(event)}
@@ -420,7 +446,8 @@ export function MxGraphEditor(props: Props) {
           {layout.map(node => <article key={node.id} className="mxg-node" data-selected={selected.has(node.id)}
             data-category={node.category} style={{left: node.at.x, top: node.at.y, width, height: nodeHeight(node)}}
             aria-label={node.id} onPointerDown={event => begin(event, node)}>
-            <header title={node.definition?.doc}><strong>{title(node.category)}</strong><span>{node.id}</span></header>
+            <header title={node.definition?.doc}><strong>{node.parameterName||title(node.category)}</strong>
+              <span>{node.parameterName?'Parameter · '+(parameterTypes.find(([type])=>type===node.type)?.[1]??label(node.type)):node.id}</span></header>
             {node.outputs.map(port => <button key={port.name} className="mxg-pin mxg-out" data-type={port.type}
               data-active={pending?.node === node.id && pending?.port === port.name}
               title={`${label(port.name)} · ${port.type}`} aria-label={`${node.id} output ${port.name}`} disabled={disabled}
@@ -501,9 +528,46 @@ export function MxGraphEditor(props: Props) {
             </div></>}
         </div>}
       </div>
-      <aside className="mxg-inspector" aria-label="Node details">
+      {library&&<aside className="mxg-library" aria-label={library==='nodes'?'Node palette':'Material parameters'}>
+        <div className="te-panel-title">{library==='nodes'?'Palette':'Parameters'}</div>
+        {library==='nodes'?<>
+          <div className="mxg-library-tools"><input aria-label="Filter palette" placeholder="Search expressions"
+            value={libraryQuery} onChange={event=>setLibraryQuery(event.target.value)}/></div>
+          <div className="mxg-library-results">
+            {libraryNodes.map(definition=><button key={definition.id} disabled={disabled} onClick={()=>libraryAdd(definition)}>
+              {title(definition.category)} <small>{definition.category==='image'?'Texture':label(definition.type)}</small>
+            </button>)}
+          </div>
+        </>:<>
+          <div className="mxg-library-tools"><select aria-label="Parameter type" value={parameterType}
+            onChange={event=>setParameterType(event.target.value)}>
+            {parameterTypes.map(([type,label])=><option value={type} key={type}>{label}</option>)}
+          </select><button disabled={disabled} onClick={()=>{
+            const definition=definitions.find(item=>item.id===`ND_constant_${parameterType}`);
+            if(definition)libraryAdd(definition,true);
+          }}>Add parameter</button></div>
+          <div className="mxg-library-results">{parameterNodes.map(node=>
+            <button key={node.id} onClick={()=>focusNode(node)}>{node.parameterName}<small>{label(node.type)}</small></button>)}
+            {!parameterNodes.length&&<p>Add a named value and connect its output to any compatible inputs.</p>}
+          </div>
+        </>}
+      </aside>}
+      {inspectorHost&&createPortal(<aside className="mxg-inspector" aria-label="Node details">
         <div className="te-panel-title">Node Details</div>
-        {focused ? <><header><strong>{title(focused.category)}</strong><span>{focused.id}</span></header>
+        {focused ? <><header><strong>{focused.parameterName||title(focused.category)}</strong><span>{focused.id}</span></header>
+          {focused.parameterName&&<label className="mxg-field">
+            Name
+            <input key={focused.parameterName} aria-label="Parameter name" defaultValue={focused.parameterName} disabled={disabled}
+              onKeyDown={event=>{
+                if(event.key!=='Enter')return;
+                const name=event.currentTarget.value;
+                if(name!==focused.parameterName)update(()=>renameParameter(xml,focused.id,name));
+              }}
+              onBlur={event=>{
+                const name=event.currentTarget.value;
+                if(name!==focused.parameterName)update(()=>renameParameter(xml,focused.id,name));
+              }}/>
+          </label>}
           {focused.category === 'image' && <>
             {focusedTexture && <div className="mxg-texture-asset">
               {thumb?.id === textureId && thumb && <img className="mxg-texture" src={thumb.url} alt="Texture thumbnail"/>}
@@ -512,7 +576,7 @@ export function MxGraphEditor(props: Props) {
             </div>}
             {diffuseAsWeight && <p className="mxg-image-note">This color texture is connected to Base Weight. Connect it to Base Color to see its RGB values.</p>}
             {!diffuseAsWeight&&focusedTexture?.texture?.format===1&&['float','vector3'].includes(focused.type)&&
-              <p className="mxg-image-note">This output reads a color texture. Use a linear texture for data maps.</p>}
+              <p className="mxg-image-note">This output reads the original values as linear data.</p>}
             {focusedTexture && !isBaseColor && <button className="mxg-image-action" disabled={disabled} onClick={() => {
               const definition=definitions.find(item => item.id === 'ND_image_color3');
               if (definition) update(() => useImageAsBaseColor(xml, model.nodes, focused, definition));
@@ -528,8 +592,10 @@ export function MxGraphEditor(props: Props) {
             </details>
           </> : focused.inputs.map(port => <InspectorInput key={`${focused.id}/${port.name}`} node={focused} port={port} textures={textures}
               disabled={disabled} update={value => update(() => editInput(xml, focused, port, value))}/>)}
-        </> : <p>{selectedNodes.length ? `${selectedNodes.length} nodes selected.` : 'Select a node to edit its inputs.'}</p>}
-      </aside>
+        </> : <><p>{selectedNodes.length ? `${selectedNodes.length} nodes selected.` : 'Select a node to edit its inputs.'}</p>
+          {!selectedNodes.length&&linkedMetalAndRough&&<p className="mxg-image-note">Metallic and Roughness use the same source.</p>}
+          {!selectedNodes.length&&<button className="mxg-image-action" onClick={onShowSurface}>Surface properties</button>}</>}
+      </aside>,inspectorHost)}
     </div>
   </div>;
 }

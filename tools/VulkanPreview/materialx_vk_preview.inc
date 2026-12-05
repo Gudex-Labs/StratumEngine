@@ -104,7 +104,7 @@ void updateMxResources(const mxvk::Json& report,const MxCapture& draw){
             void* mapped=nullptr;VK(vkMapMemory(device_,b.uniform.memory,0,b.uniform.bytes,0,&mapped));std::memcpy(mapped,data.data(),data.size());vkUnmapMemory(device_,b.uniform.memory);
         }else textures.emplace(b.reflected->binding,mxvk::imageFor(report,stage,mxvk::name(b.reflected->name),draw));
     }
-    std::set<std::shared_ptr<const TextureImage>> used;for(const auto& [slot,image]:textures){(void)slot;used.insert(image);}
+    std::set<std::shared_ptr<const TextureImage>> used{whiteTexture};for(const auto& [slot,image]:textures){(void)slot;used.insert(image);}
     for(auto it=sampledImages_.begin();it!=sampledImages_.end();){if(used.contains(it->first)){++it;continue;}freeSampledImage(it->second);it=sampledImages_.erase(it);}
     for(const auto& image:used){auto [it,inserted]=sampledImages_.try_emplace(image);if(inserted){try{uploadImage(it->second,*image);}catch(...){sampledImages_.erase(it);throw;}}}
     for(auto& b:p.bindings){auto write=vkinfo<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);write.dstSet=p.set;write.dstBinding=b.reflected->binding;write.descriptorCount=1;write.descriptorType=static_cast<VkDescriptorType>(b.reflected->descriptor_type);

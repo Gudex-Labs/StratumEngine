@@ -107,8 +107,9 @@ inline std::shared_ptr<const TextureImage> imageFor(const Json& report,const Jso
     const auto* p=port(stage,sampler);check(p&&p->at("type")=="filename","Unbound MaterialX Vulkan sampler");const auto id=p->at("value").get<std::string>();
     check(std::find(report.at("textures").begin(),report.at("textures").end(),id)!=report.at("textures").end(),"MaterialX texture not in asset manifest");
     // The CPU capture uses the existing OpenGL submission contract to resolve
-    // textures. Match via stable resource ID, not assumed identical binding numbers.
-    for(const auto* s:{"vertexInterface","fragmentInterface"})for(const auto& b:report.at("openGL").at(s).at("uniforms"))for(const auto& q:b.at("ports"))if(q.at("type")=="filename"&&q.at("value")==id){
+    // textures. One asset may have distinct color and data views in the same material.
+    const bool linearData=p->value("linearData",false);
+    for(const auto* s:{"vertexInterface","fragmentInterface"})for(const auto& b:report.at("openGL").at(s).at("uniforms"))for(const auto& q:b.at("ports"))if(q.at("type")=="filename"&&q.at("value")==id&&q.value("linearData",false)==linearData){
         auto at=draw.samplers.find(q.at("variable").get<std::string>());if(at!=draw.samplers.end())return at->second;
     }throw std::runtime_error("MaterialX captured image missing");
 }

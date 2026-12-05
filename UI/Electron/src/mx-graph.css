@@ -6,7 +6,7 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background: #1d2024;
+  background: var(--panel);
 }
 .mxg-toolbar {
   display: flex;
@@ -14,18 +14,19 @@
   align-items: center;
   gap: 8px;
   padding: 8px 12px;
-  border-bottom: 1px solid #353a41;
+  border-bottom: 1px solid var(--line);
+  background: var(--toolbar);
 }
 .mxg-arrange { position: relative; margin-left: auto; z-index: 2; }
 .mxg-arrange summary { cursor: pointer; color: #c9d0d7; padding: 4px 0; }
 .mxg-arrange div { position: absolute; right: 0; top: 100%; min-width: 144px; display: grid; gap: 4px; padding: 8px; background: #1e2226; border: 1px solid #424851; }
 .mxg-arrange button { text-align: left; }
 .mxg-toolbar label { display: flex; align-items: center; gap: 4px; padding: 0 3px; }
-.mxg-workspace button, .mxg-workspace select, .mxg-workspace input {
+.mxg-workspace button, .mxg-workspace select, .mxg-workspace input, .mxg-inspector input, .mxg-inspector select {
   min-width: 0;
-  color: #e3e5e7;
-  background: #2b2e32;
-  border: 1px solid #45474a;
+  color: var(--text);
+  background: var(--raised);
+  border: 1px solid var(--control-border);
   border-radius: 3px;
   font: inherit;
   padding: 4px 7px;
@@ -33,7 +34,20 @@
 .mxg-workspace button:not(:disabled):hover { background: #3a3d41; }
 .mxg-workspace button:disabled { color: #85888b; }
 .mxg-workspace :focus-visible { outline: 1px solid #7dafe0; outline-offset: 1px; }
-.mxg-body { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) clamp(208px, 21vw, 280px); min-height: 0; }
+.mxg-body { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; }
+.mxg-body.mxg-library-open { grid-template-columns: minmax(0, 1fr) clamp(168px, 16vw, 230px); gap: 3px; background: var(--line); }
+.mxg-toolbar button[aria-pressed=true] { background: var(--selection); border-color: var(--selection); }
+.mxg-library { min-height: 0; display: flex; flex-direction: column; background: var(--panel); }
+.mxg-library-tools { display: flex; align-items: center; gap: 4px; padding: 8px; border-bottom: 1px solid var(--line); }
+.mxg-library-tools input { width: 100%; background: var(--input); }
+.mxg-library-tools select { flex: 1; }
+.mxg-library-results { display: flex; flex-direction: column; overflow: auto; padding: 3px; }
+.mxg-library-results > p { padding: 8px; color: var(--muted); }
+.mxg-library-results > button {
+  min-height: 30px; display: flex; align-items: center; justify-content: space-between; gap: 4px; text-align: left;
+  border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: var(--panel);
+}
+.mxg-library-results > button small { font-size: 11px; color: var(--muted); }
 .mxg-canvas {
   position: relative;
   overflow: hidden;
@@ -41,8 +55,8 @@
   outline: none;
   user-select: none;
   touch-action: none;
-  background-color: #17191b;
-  background-image: linear-gradient(to right, #292e34 1px, transparent 1px), linear-gradient(to bottom, #292e34 1px, transparent 1px);
+  background-color: var(--shell);
+  background-image: linear-gradient(to right, #272727 1px, transparent 1px), linear-gradient(to bottom, #272727 1px, transparent 1px);
   background-size: var(--grid-step) var(--grid-step);
   background-position: var(--grid-x) var(--grid-y);
 }
@@ -60,7 +74,7 @@
   display: flex;
   flex-direction: column;
   pointer-events: auto;
-  background: #24272b;
+  background: #272727;
   color: #f6f6f6;
   border-radius: 4px;
   box-shadow: 0 0 0 1px #505760, 0 3px 7px #0a0b0c80;
@@ -74,8 +88,8 @@
   justify-content: center;
   padding: 0 12px;
   border-radius: 4px 4px 0 0;
-  border-bottom: 1px solid #48525c;
-  background: #34383e;
+  border-bottom: 1px solid var(--control-border);
+  background: var(--raised);
   cursor: grab;
 }
 .mxg-node[data-category="image"] header { border-bottom-color: #68897a; }
@@ -147,7 +161,7 @@
 .mxg-results button { text-align: left; }
 .mxg-results small, .mxg-field small { color: #aeb4be; }
 .mxg-results small { display: block; font-size: 11px; }
-.mxg-inspector { overflow: auto; border-left: 1px solid #393b40; color: #dedfe1; }
+.mxg-inspector { height: 100%; overflow: auto; background: var(--panel); color: var(--text); }
 .mxg-inspector > header, .mxg-inspector > p, .mxg-error { padding: 9px; }
 .mxg-inspector > header { display: flex; flex-direction: column; gap: 3px; overflow-wrap: anywhere; }
 .mxg-inspector > header span, .mxg-inspector > p { color: #b7bec8; }

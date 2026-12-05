@@ -9,6 +9,8 @@ In **Content Browser**, right-click the asset area and choose **Material** to cr
 - Scroll to zoom around the cursor, middle-drag to pan, or drag on empty canvas to select a group. Hold Shift to extend the selection. The toolbar has **Find**, **Fit**, alignment, horizontal distribution, and **Remove Unused**. Click the minimap to jump to an area.
 - Use Ctrl+C and Ctrl+V to copy and paste within the open graph, Ctrl+D to duplicate, and Ctrl+Z or Ctrl+Y to undo or redo. **Comment Box** groups nodes visually. Drag its header handle to position it independently, and edit its title in place.
 - **Refresh Preview** renders your draft. The **Shading** selector switches between lit studio preview and **Base Color**, which shows the color without material reflections. **Save & Preview** publishes the material to linked meshes and Brush faces.
+- Orbit by dragging the preview, or zoom with the mouse wheel. Studio mode renders the preview mesh on a ground plane. Toggle **Stage** in **Preview settings** to inspect the mesh in isolation.
+- Open **Parameters** to add a named scalar, color, Boolean, integer, or vector. Edit its name and value in **Node Details**, then connect the same output to any compatible inputs. The name and all connections are saved with the `.mtlx` file.
 - MaterialX Editor and Texture Editor are top-level Windows windows. Use their custom title bars to move, minimize, maximize, or close them, or switch between them from the taskbar.
 
 ## Apply a diffuse map to a mesh
@@ -24,6 +26,12 @@ In **Content Browser**, right-click the asset area and choose **Material** to cr
 3. Connect it to **Separate RGBA**. Connect **Green** to **Roughness** and **Blue** to **Metalness**. Red and Alpha are available for other scalar inputs. Standard Surface has no dedicated ambient occlusion input.
 4. Add an **Image Texture** in **Color (RGB)** mode for Base Color. For a normal map, choose a linear texture and **Normal or vector data**, link it through **Normal Map**, and connect that output to **Normal**. Adjust **Scale** on the Normal Map node.
 5. Save and check the material on a sphere, cube, or plane. Assign it to a mesh from Content Browser or choose it in the Brush **Surface** panel.
+
+## Check roughness and reflections
+
+- Choose **Roughness** in the preview shading menu to inspect the value reaching the surface. White represents high roughness and dark values make reflections sharper.
+- Connect standalone roughness maps using **Grayscale data** and normal maps using **Normal or vector data**. These modes sample the original values as linear data, even when the source asset was imported as sRGB. For a packed ORM texture read through **Color + Alpha**, import the texture as linear.
+- Roughness controls how wide reflections spread. Metallic controls how much the surface behaves like a metal. For brick, unlink a shared metallic input with **Set Metallic to 0** in **Surface**, leaving the roughness input connected. **Specular** independently changes the strength of the dielectric reflection.
 
 ## Inspect and adjust textures
 

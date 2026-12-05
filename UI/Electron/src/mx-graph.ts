@@ -5,14 +5,15 @@ export type Definition = {id: string; category: string; group: string; type: str
 export type Endpoint = {node: string; port: string};
 export type Input = Port & {source?: Endpoint; authored: boolean};
 export type GraphNode = {id: string; category: string; type: string; at: Point;
-  definition?: Definition; inputs: Input[]; outputs: Port[]; required: boolean};
+  definition?: Definition; inputs: Input[]; outputs: Port[]; required: boolean; parameterName?: string};
 export type CommentBox = Point & {id: string; width: number; height: number; title: string};
 
 const capacity = 128;
 const canvasLimit = 30_000;
 const unsupportedSurfaceInputs = new Set(['opacity', 'transmission', 'subsurface', 'thin_walled']);
 const upstreamNodes = new Set([
-  'ND_constant_float', 'ND_constant_color3', 'ND_constant_color4',
+  'ND_constant_float', 'ND_constant_color3', 'ND_constant_color4', 'ND_constant_integer', 'ND_constant_boolean',
+  'ND_constant_vector2', 'ND_constant_vector3', 'ND_constant_vector4',
   'ND_image_float', 'ND_image_color3', 'ND_image_color4', 'ND_image_vector3',
   'ND_normalmap_float', 'ND_texcoord_vector2', 'ND_extract_color4', 'ND_separate4_color4',
   'ND_convert_color4_color3', 'ND_add_float', 'ND_add_color3', 'ND_multiply_float',
@@ -26,6 +27,10 @@ export const imageOutputs = [
   {type: 'color4', label: 'Color + Alpha (RGBA)'},
   {type: 'float', label: 'Grayscale data'},
   {type: 'vector3', label: 'Normal or vector data'},
+] as const;
+export const parameterTypes = [
+  ['float', 'Scalar'], ['color3', 'Color'], ['color4', 'Color + Alpha'], ['boolean', 'Boolean'],
+  ['integer', 'Integer'], ['vector2', 'Vector 2'], ['vector3', 'Vector 3'], ['vector4', 'Vector 4'],
 ] as const;
 export const canEditPort = (node: GraphNode, port: Port) => node.category !== 'standard_surface' ||
   !unsupportedSurfaceInputs.has(port.name);
@@ -150,6 +155,7 @@ export function readGraph(xml: string, definitions: Definition[]): GraphNode[] {
     const outputs = node.localName === 'surfacematerial' ? [] : definition?.outputs ??
       (type === 'multioutput' ? [] : [{name: 'out', type, value: '', doc: ''}]);
     return {id, category: node.localName, type, definition, inputs, outputs, required: required.has(id),
+      parameterName: node.localName==='constant'&&attr(node,'uifolder')==='Parameters'?attr(node,'uiname'):undefined,
       at: position(node) ?? {x: 600 - column * 260, y: 80 + row * 335}};
   });
 }
@@ -160,15 +166,27 @@ function uniqueName(taken: Map<string, Element>, prefix: string) {
   for (let i = 1; taken.has(name); i++) name = `${stem}_${i}`;
   return name;
 }
-export function insertNode(xml: string, definition: Definition, at: Point, texture?: string) {
+function uniqueParameterName(nodes: Iterable<Element>, prefix:string) {
+  const taken=new Set([...nodes].filter(node=>attr(node,'uifolder')==='Parameters')
+    .map(node=>attr(node,'uiname').toLowerCase()));
+  let name=prefix;
+  for(let suffix=2;taken.has(name.toLowerCase());suffix++)name=`${prefix.slice(0,72)} ${suffix}`;
+  return name;
+}
+export function insertNode(xml: string, definition: Definition, at: Point, texture?: string, parameter=false) {
   if (!canInsert(definition)) throw Error('This NodeDef is unavailable in the current render profile.');
   const context = open(xml);
   if (context.nodes.size >= capacity) throw Error('A material can contain up to 128 nodes.');
-  const id = uniqueName(context.nodes, definition.category);
+  const id = uniqueName(context.nodes, parameter ? 'parameter' : definition.category);
   const node = context.doc.createElement(definition.category);
   node.setAttribute('name', id);
   node.setAttribute('type', definition.type);
   node.setAttribute('nodedef', definition.id);
+  if (parameter) {
+    if (definition.category !== 'constant') throw Error('A parameter needs a supported constant type.');
+    node.setAttribute('uifolder','Parameters');
+    node.setAttribute('uiname',uniqueParameterName(context.nodes.values(),'Parameter'));
+  }
   setPosition(node, at);
   for (const port of definition.inputs.filter(input => input.type === 'filename')) {
     if (!texture) throw Error('Choose a project texture for this node.');
@@ -176,6 +194,18 @@ export function insertNode(xml: string, definition: Definition, at: Point, textu
   }
   context.root.append(node);
   return {xml: finish(context), id};
+}
+
+export function renameParameter(xml: string, id: string, value: string) {
+  const context = open(xml);
+  const node = context.node(id);
+  const name = value.trim();
+  if (node.localName !== 'constant' || attr(node,'uifolder')!=='Parameters' || !name || name.length>80)
+    throw Error('Enter a parameter name up to 80 characters.');
+  if ([...context.nodes.values()].some(other=>other!==node&&attr(other,'uifolder')==='Parameters'&&
+      attr(other,'uiname').toLowerCase()===name.toLowerCase())) throw Error('A parameter with that name already exists.');
+  node.setAttribute('uiname',name);
+  return finish(context);
 }
 
 function writeInput(node: Element, port: Port, values: Record<string, string>) {
@@ -284,22 +314,43 @@ export function useImageAsBaseColor(xml: string, nodes: GraphNode[], image: Grap
   return finish(context);
 }
 
-export function baseColorPreview(xml: string) {
+export function useNonMetalSurface(xml: string) {
+  const context = open(xml);
+  const material = [...context.nodes.values()].find(node => node.localName === 'surfacematerial');
+  const connection = material && findInput(material,'surfaceshader');
+  const surface = connection && context.nodes.get(attr(connection,'nodename'));
+  if (!surface || surface.localName!=='standard_surface') throw Error('Expected a Standard Surface material.');
+  writeInput(surface,{name:'metalness',type:'float',doc:'',value:'0'},{value:'0'});
+  return finish(context);
+}
+
+export function materialChannelPreview(xml: string, channel: 'color'|'roughness') {
   const context = open(xml);
   const material = [...context.nodes.values()].find(node => node.localName === 'surfacematerial');
   const connected = material && findInput(material, 'surfaceshader');
   const surface = connected && context.nodes.get(attr(connected, 'nodename'));
-  if (!surface || surface.localName !== 'standard_surface') throw Error('Base Color preview requires Standard Surface.');
-  const color = findInput(surface, 'base_color');
+  if (!surface || surface.localName !== 'standard_surface') throw Error('Channel preview requires Standard Surface.');
+  const port = findInput(surface, channel==='color'?'base_color':'specular_roughness');
   const values: Record<string, string> = {};
   for (const key of ['value', 'nodename', 'output']) {
-    if (color?.hasAttribute(key)) values[key] = attr(color, key);
+    if (port?.hasAttribute(key)) values[key] = attr(port,key);
   }
-  if (!Object.keys(values).length) values.value = '0.8, 0.8, 0.8';
+  if (!Object.keys(values).length) values.value=channel==='color'?'0.8, 0.8, 0.8':'0.2';
   for (const input of authoredInputs(surface)) input.remove();
   for (const [name, value] of [['base', '0'], ['specular', '0'], ['emission', '1']])
     writeInput(surface, {name, type: 'float', doc: '', value}, {value});
-  writeInput(surface, {name: 'emission_color', type: 'color3', doc: '', value: ''}, values);
+  let emission=values;
+  if (channel==='roughness') {
+    const convert=context.doc.createElement('convert');
+    const id=uniqueName(context.nodes,'roughness_preview');
+    convert.setAttribute('name',id);
+    convert.setAttribute('type','color3');
+    convert.setAttribute('nodedef','ND_convert_float_color3');
+    writeInput(convert,{name:'in',type:'float',doc:'',value:''},values);
+    context.root.append(convert);
+    emission={nodename:id};
+  }
+  writeInput(surface, {name: 'emission_color', type: 'color3', doc: '', value: ''}, emission);
   return finish(context);
 }
 
@@ -340,6 +391,8 @@ export function pasteNodes(xml: string, copies: string[], at: Point) {
   const clones = [...fragment.nodes].map(([old, source], index) => {
     const node = context.doc.importNode(source, true);
     const id = uniqueName(context.nodes, old);
+    if(attr(node,'uifolder')==='Parameters')
+      node.setAttribute('uiname',uniqueParameterName(context.nodes.values(),attr(node,'uiname')||'Parameter'));
     context.nodes.set(id, node);
     mapping.set(old, id);
     node.setAttribute('name', id);

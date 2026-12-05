@@ -10,9 +10,10 @@ using mx::Json;
 static void check(bool ok,const char* reason){if(!ok)throw std::runtime_error(reason);}
 static std::string replace(std::string s,std::string_view from,std::string_view to){auto at=s.find(from);check(at!=s.npos,"Test replacement missing");s.replace(at,from.size(),to);return s;}
 static void reject(const mx::Library& library,const std::string& xml,const char* name){try{(void)library.inspect(xml);}catch(const std::exception&){return;}throw std::runtime_error(std::string("Expected rejection: ")+name);}
-static bool texture_port(const Json& blocks,const char* name,const char* id){
+static bool texture_port(const Json& blocks,const char* name,const char* id,bool linearData){
     for(const auto& block:blocks)for(const auto& port:block.at("ports"))
-        if(port.at("variable")==name&&port.at("type")=="filename"&&port.at("value")==id)return true;
+        if(port.at("variable")==name&&port.at("type")=="filename"&&port.at("value")==id&&
+            port.value("linearData",false)==linearData)return true;
     return false;
 }
 static constexpr const char* baseId="1ee5caf0-35c0-4484-8133-ba4329b532c4:1";
@@ -54,7 +55,8 @@ int main(int argc,char** argv){try{
     check(transmission.at("previewCompatibility").at("opaqueStandardSurface")==false,"Non-opaque pass must be explicitly unsupported");
     for(const auto* backend:{"openGL","vulkan"}){
         const auto& data=report.at(backend);const auto& blocks=data.at("fragmentInterface").at("uniforms");
-        check(texture_port(blocks,"base_tex_file",baseId)&&texture_port(blocks,"rough_tex_file",roughId)&&texture_port(blocks,"normal_tex_file",normalId),"Missing shader sampler metadata");
+        check(texture_port(blocks,"base_tex_file",baseId,false)&&texture_port(blocks,"rough_tex_file",roughId,true)&&
+            texture_port(blocks,"normal_tex_file",normalId,true),"Color and data shader sampler metadata");
         const auto vert=data.at("vertex").get<std::string>(),frag=data.at("fragment").get<std::string>();
         check(vert.find("void main")!=vert.npos&&frag.find("void main")!=frag.npos,"Incomplete upstream shaders");
         check(frag.find("mx_normalmap")!=frag.npos,"Upstream normal mapping implementation missing");

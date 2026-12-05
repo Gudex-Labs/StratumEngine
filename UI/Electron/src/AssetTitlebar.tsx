@@ -1,4 +1,5 @@
 import {ProjectGlyph, WindowControls} from './ProjectManager';
+import './editor-theme.css';
 import './asset-titlebar.css';
 
 export function AssetTitlebar({editor, name, dirty, call, onError}: {

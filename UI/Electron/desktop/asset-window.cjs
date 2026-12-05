@@ -5,7 +5,7 @@ function createAssetWindow(BrowserWindow, {title, width, minWidth, preload}) {
   return new BrowserWindow({
     title, width, minWidth, height: 800, minHeight: 600,
     show: false, frame: false, thickFrame: true, skipTaskbar: false,
-    autoHideMenuBar: true, backgroundColor: '#181a1d',
+    autoHideMenuBar: true, backgroundColor: '#181818',
     webPreferences: {preload: path.join(__dirname, preload), sandbox: true, contextIsolation: true, nodeIntegration: false},
   });
 }
