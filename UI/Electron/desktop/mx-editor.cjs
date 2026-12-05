@@ -2,7 +2,10 @@
 const path=require('node:path');
 const {validateMaterialPreview}=require('./mx-preview-contract.cjs');
 class MxEditorWindow {
- constructor({BrowserWindow,dialog,url,parent,owner}){Object.assign(this,{BrowserWindow,dialog,url,parent,owner});}
+ constructor({BrowserWindow,dialog,url,parent,owner}){
+  Object.assign(this,{BrowserWindow,dialog,url,parent,owner});
+  this.catalogPages=new WeakMap();
+ }
  get active(){return !!this.window&&!this.window.isDestroyed();}
  async open(args){
   if(this.active||this.opening)throw Error('Close the current MaterialX Editor first');
@@ -28,6 +31,25 @@ class MxEditorWindow {
   const trusted=()=>this.active&&this.session===s&&s&&e.sender===w.webContents&&e.senderFrame===w.webContents.mainFrame&&e.senderFrame.url===this.url&&!e.senderFrame.detached&&this.owner()===s.owner;
   if(!trusted())throw Error('Untrusted MaterialX editor IPC');
   if(action==='get')return {asset:s.asset,document:s.document,textures:s.listing.filter(a=>a.kind==='texture'&&a.root==='project'&&!a.error&&!a.missing)};
+  if(action==='catalog'){
+   if(!args||Object.keys(args).length!==1||!Number.isSafeInteger(args.offset)||args.offset<0||args.offset>4096)throw Error('Invalid MaterialX catalog page');
+   let pages=this.catalogPages.get(s.owner);
+   if(!pages){pages=new Map();this.catalogPages.set(s.owner,pages);}
+   if(pages.has(args.offset))return pages.get(args.offset);
+   const page=await s.owner.native('materialxCatalog',{offset:args.offset,count:16});
+   if(!trusted()||page?.offset!==args.offset||!Number.isSafeInteger(page.total)||page.total<args.offset||page.total>4096||
+      !Array.isArray(page.items)||page.items.length!==Math.min(16,page.total-page.offset))throw Error('Invalid MaterialX catalog response or project changed');
+   pages.set(args.offset,page);
+   return page;
+  }
+  if(action==='textureThumbnail'){
+   if(!args||Object.keys(args).length!==1||typeof args.id!=='string')throw Error('Invalid texture thumbnail request');
+   const texture=s.listing.find(a=>a.id===args.id&&a.kind==='texture'&&a.root==='project'&&!a.error&&!a.missing);
+   if(!texture)throw Error('Texture unavailable');
+   const thumbnail=await s.owner.preview(texture.id,texture.stamp);
+   if(!trusted())throw Error('Project changed');
+   return thumbnail;
+  }
   if(action==='dirty'){if(typeof args!=='boolean')throw Error('Invalid dirty state');s.dirty=args;return null;}
   if(s.busy)throw Error('MaterialX editor busy');
   s.busy=true;

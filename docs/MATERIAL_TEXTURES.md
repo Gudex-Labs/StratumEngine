@@ -1,25 +1,25 @@
-# Work with texture maps in Material Editor
+# Author materials in Stratum Editor
 
-Use **Texture Sample** for a color map and **Texture Channel** when you need one channel from an image. Each material can use up to eight distinct textures. Several nodes can read different channels from the same image while sharing its texture slot.
+In **Content Browser**, right-click the asset area and choose **Material** to create a native `.mtlx` asset. Name it, then double-click to open it. The **Graph**, **Surface**, and **MaterialX XML** tabs edit the same document.
 
-1. In **Content Browser**, import the color image with **Import Textures**. Use **Import Linear Textures** for images that store values such as roughness, metalness or ambient occlusion.
-2. Open a material. Add a **Texture Sample**, pick the color image in **Details** and connect it to **Base Color**.
-3. Add a **Texture Channel** and pick the data image. Choose **Red**, **Green**, **Blue** or **Alpha** in **Details**. Connect the result to a scalar input like **Roughness**.
-4. For an ORM image, connect red to **Ambient Occlusion**, green to **Roughness** and blue to **Metallic**. Use a Texture Channel node for each connection.
-5. Review the material in **Preview** and save it. Objects and brush faces that already use the material pick up the saved changes automatically.
+## Build a graph
 
-You can also connect a second color sample through **Multiply** or **Add**, or use **One Minus** to invert a channel. The editor upgrades the graph when you add a second sample or a channel node. Existing graphs continue to open in their original format.
+- Use **Add Node** or right-click the canvas. Search by name or type to find constants, images, channel operations, normal maps, and other expressions supported by the current preview. The editor gets pin types and default values from the MaterialX library.
+- Drag a wire from an output to a compatible input. You can also click the output first, then the input. Select a node to see values, texture thumbnails, and the **Disconnect** control in **Node Details**. A **Reroute** node moves a wire around other nodes.
+- Scroll to zoom around the cursor, middle-drag to pan, or drag on empty canvas to select a group. Hold Shift to extend the selection. The toolbar has **Find**, **Fit**, alignment, horizontal distribution, and **Remove Unused**. Click the minimap to jump to an area.
+- Use Ctrl+C and Ctrl+V to copy and paste within the open graph, Ctrl+D to duplicate, and Ctrl+Z or Ctrl+Y to undo or redo. **Comment Box** groups nodes visually. Drag its header handle to position it independently, and edit its title in place.
+- Use **Save & Preview** to validate and save the document, then render it using the active graphics API. Objects and brush faces linked to the same asset receive the saved material.
 
-OpenGL and Vulkan sample each texture at its imported dimensions, including rectangular images. Use sRGB for color images and linear for packed data maps. HDR images retain their floating-point range. The **Alpha** channel remains available as data for the graph.
+## Connect a packed texture
 
-## Texture Editor (completion package 01)
+1. Import color maps with **Import Textures**. For an ORM map or normal map, choose **Import Linear Textures**.
+2. In **Graph**, add an **Image** with the `color4` output type, and choose the packed ORM texture.
+3. Connect the image to **Separate4**. Connect `outg` to Standard Surface **Specular Roughness** and `outb` to **Metalness**. The red and alpha values are available on `outr` and `outa` for inputs of the same type. Standard Surface has no dedicated ambient occlusion input.
+4. Add a separate `color3` **Image** for Base Color. For normal mapping, use a linear `vector3` Image into **Normalmap**, then connect its output to **Normal**. Adjust **Scale** on Normalmap for strength.
+5. Save and check the material on a sphere, cube, or plane. Assign it to a mesh from Content Browser or choose it in the Brush **Surface** panel.
 
-Double-click a texture in Content Browser to open Texture Editor. Use the context command **Create Material from Texture** for the old quick-create workflow. Save (Ctrl+S) publishes settings under the same resource ID; Revert restores the saved settings. Reimport uses the trusted file picker and preserves the settings and ID. Save before reimporting.
+## Inspect and adjust textures
 
-Inspect RGBA/R/G/B/A, choose a CPU preview mip, pan and zoom, or Fit. Checkerboard displays alpha. Imported size is the source payload size, target GPU size is calculated from Maximum Size while preserving the aspect ratio. Estimated storage is the uncompressed pixel/mip size, not measured VRAM. Preview is a bounded CPU inspection image (max 256 per axis); HDR is clamped to LDR and preview mip filtering can differ from the device.
+Double-click a texture in **Content Browser** to open **Texture Editor**. Inspect RGBA or an individual channel, choose a preview mip level, and adjust maximum size, filtering, addressing, anisotropy or **Flip Green Channel**. Save publishes settings under the existing asset ID. Reimport uses the current settings and keeps the same ID.
 
-Settings: sRGB/Linear (RGBA8 reinterpretation, not destructive pixel conversion), Maximum Size, Generate Mipmaps, Nearest/Bilinear/Trilinear, Clamp/Repeat/Mirror independently for U/V, requested 1x–16x anisotropy (device-clamped), Flip Green Channel for linear RGBA8. Both native backends receive these settings. Formats that cannot be filtered/blitted use supported device behavior. No GPU BC, EXR, cubemap, actual Normal Mapping or compression editor yet.
-
-Texture v3: `STRTEX03`, little-endian width/height/format followed by seven uint32 values: mipmaps, filter, address_u, address_v, max_size, flip_green, anisotropy, then original tightly packed bottom-up pixels. v1/v2 remain readable with default settings. Save never changes the decoded source pixel payload; prepared textures are derived during upload. Existing asset IDs and levels are preserved. Default imports use v2; changing settings saves v3.
-
-Up to eight distinct texture bindings per material, but no longer eight per whole scene. RenderDemo uses an LRU (128 entries, 512 MiB estimated texture storage including mip levels, per instance) and pins all current-submission references. Budget exhaustion is diagnosed with a warning and checkerboard. This is not a global VRAM allocator or streaming solution.
+OpenGL and Vulkan use rectangular textures and their uploaded formats. Use sRGB for color, linear for packed data and normal maps, and HDR for images with floating-point range. The texture preview is a small CPU image. The live material preview uses the native GPU sampler.

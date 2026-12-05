@@ -30,7 +30,12 @@ public:
     const Json& selection()const{return settings_.at("selection");}
     Json bounds(uint64_t id){return gallery_.request("focusBounds",{{"ids",Json::array({id})}});}
     Json transform(uint64_t id){const auto snapshot=gallery_.request("get",Json::object());for(const auto& e:snapshot.at("entities"))if(e.at("id")==id)return e.at("transform");throw std::runtime_error("Selected entity vanished");}
-    Json axes(uint64_t id){return gallery_.request("gizmo",{{"id",id},{"view",frame_},{"tool","translate"},{"space","world"}}).at("axes");}
+    Json axes(uint64_t id){
+        const auto scale=std::clamp(frame_.at("height").get<float>()/std::max(1u,surface_.height())*
+            surface_.dpi()/96.f,.125f,4.f);
+        return gallery_.request("gizmo",{{"id",id},{"view",frame_},{"tool","translate"},
+            {"space","world"},{"displayScale",scale}}).at("axes");
+    }
     bool takeGeometryDirty(){return std::exchange(geometryDirty_,false);}
     uint64_t pick(float x,float y){return gallery_.request("pick",{{"view",frame_},{"pixel",{x,y}}}).get<uint64_t>();}
     void tick(float dt,uint32_t draws,unsigned fps){

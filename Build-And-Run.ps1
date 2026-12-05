@@ -353,6 +353,7 @@ try {
     $hwnd = Get-Content -LiteralPath $hwndResult -Raw | ConvertFrom-Json
     if ($hwnd.result -ne 'PASS') { throw "Native HWND result is not PASS: $hwndResult" }
     $results.Add('PASS native HWND result JSON')
+    Run-Step 'native-materialx-editor' $electron @((Join-Path $ui 'tests\native-mx-editor.cjs'))
     if ($VulkanPreview) {
         $vkHwndResult = Join-Path $logDir 'hwnd-vulkan-result.json'
         $env:STRATUM_HWND_TEST_LOG = $vkHwndResult
@@ -360,6 +361,7 @@ try {
         $vkHwnd = Get-Content -LiteralPath $vkHwndResult -Raw | ConvertFrom-Json
         if ($vkHwnd.result -ne 'PASS') { throw "Native Vulkan HWND result is not PASS: $vkHwndResult" }
         $results.Add('PASS native Vulkan HWND result JSON')
+        Run-Step 'native-materialx-editor-vulkan' $electron @((Join-Path $ui 'tests\native-mx-editor.cjs'),'--vulkan')
     }
     } # prior native functional and HWND regression
     if ($FinalQA) {

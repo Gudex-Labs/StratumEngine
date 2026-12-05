@@ -29,6 +29,11 @@ bool candidate(const mx::NodeDefPtr& def){
     if(!def||def->getType()=="lightshader"||def->getType()=="volumeshader"||def->getType()=="displacementshader")return false;
     return bool(def->getImplementation("genglsl"))||def->getNodeString()=="surfacematerial";
 }
+size_t noncomment_children(const mx::Element& element){
+    return std::ranges::count_if(element.getChildren(),[](const auto& child){
+        return !child->template isA<mx::CommentElement>();
+    });
+}
 Json port(const mx::ValueElementPtr& p){return {{"name",p->getName()},{"type",p->getType()},{"value",p->getValueString()},{"doc",p->getDocString()}};}
 Json block_report(const mx::VariableBlockMap& blocks){
     Json result=Json::array();
@@ -57,13 +62,13 @@ struct Library::Impl {
         require(!xml.empty()&&xml.size()<=max_document_bytes&&xml.find('\0')==xml.npos,"MaterialX document exceeds size limit or is empty");
         // No custom definitions, external includes or source files in an authored project document.
         require(xml.find("<!DOCTYPE")==xml.npos&&xml.find("<!ENTITY")==xml.npos&&xml.find("xi:include")==xml.npos,"External XML declarations/includes are not supported");
-        mx::XmlReadOptions options;options.upgradeVersion=false;
+        mx::XmlReadOptions options;options.upgradeVersion=false;options.readComments=true;
         options.readXIncludeFunction=[](auto, const auto&, const auto&,const auto*){throw std::invalid_argument("MaterialX XInclude forbidden");};
         auto doc=mx::createDocument();doc->setDataLibrary(library);
         mx::readFromXmlString(doc,std::string(xml),{},&options);
         attributes(doc,{"version","doc","colorspace"});
         require(doc->getAttribute("version")=="1.39","Expected MaterialX 1.39 document");
-        auto nodes=doc->getNodes();require(nodes.size()==doc->getChildren().size()&&nodes.size()>=2&&nodes.size()<=128,"Expected a flat MaterialX node document (2 to 128 nodes)");
+        auto nodes=doc->getNodes();require(nodes.size()==noncomment_children(*doc)&&nodes.size()>=2&&nodes.size()<=128,"Expected a flat MaterialX node document (2 to 128 nodes)");
         unsigned materials=0;size_t inputs=0;
         for(const auto& node:nodes){
             require(identifier(node->getName()),"Invalid MaterialX node name");
@@ -76,9 +81,9 @@ struct Library::Impl {
                 require(surface&&surface->hasAttribute("nodename"),"Surface material requires a connected surface shader");
                 ++materials;
             }
-            const auto ports=node->getInputs();require(ports.size()==node->getChildren().size(),"Only node inputs are supported in MX.02");
+            const auto ports=node->getInputs();require(ports.size()==noncomment_children(*node),"Only node inputs are supported inside nodes");
             for(const auto& input:ports){
-                require(++inputs<=1024&&input->getChildren().empty(),"MaterialX input capacity exceeded");
+                require(++inputs<=1024&&!noncomment_children(*input),"MaterialX input capacity exceeded");
                 attributes(input,{"name","type","value","nodename","output","colorspace","doc","uiname","uifolder"});
                 auto declared=def->getActiveInput(input->getName());require(bool(declared)&&declared->getType()==input->getType(),"Invalid MaterialX input type or name");
                 if(input->hasAttribute("nodename"))require(!input->hasAttribute("value")&&bool(doc->getNode(input->getAttribute("nodename"))),"Invalid MaterialX input connection");
@@ -131,7 +136,9 @@ Json Library::catalog(unsigned offset,unsigned count) const {
     require(count>0&&count<=16&&offset<=impl_->definitions.size(),"Invalid NodeDef catalog page");Json items=Json::array();
     for(size_t i=offset;i<std::min(impl_->definitions.size(),size_t(offset)+count);++i){const auto& d=impl_->definitions[i];Json ins=Json::array(),outs=Json::array();
         for(const auto& p:d->getActiveInputs())ins.push_back(port(p));for(const auto& p:d->getActiveOutputs())outs.push_back(port(p));
-        items.push_back({{"id",d->getName()},{"category",d->getNodeString()},{"group",d->getNodeGroup()},{"type",d->getType()},{"doc",d->getDocString()},{"inputs",std::move(ins)},{"outputs",std::move(outs)}});
+        items.push_back({{"id",d->getName()},{"category",d->getNodeString()},{"group",d->getNodeGroup()},
+            {"type",d->getType()},{"version",d->getVersionString()},{"defaultVersion",d->getDefaultVersion()},
+            {"doc",d->getDocString()},{"inputs",std::move(ins)},{"outputs",std::move(outs)}});
     }
     return {{"total",impl_->definitions.size()},{"offset",offset},{"items",std::move(items)},{"status","shadergen-candidates-not-runtime-verified"}};
 }

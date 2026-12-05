@@ -17,7 +17,10 @@
 
 ## Overview
 
-Stratum Engine is a Windows x64 game engine built around a small Core and versioned native modules. Use Stratum Editor to build levels with editable brushes, place objects, import textures, and edit material graphs. You can preview materials in OpenGL or Vulkan and apply them to objects or individual brush faces. Open the [Material Showcase](examples/MaterialShowcase/README.md) to try these tools or the Brush Workshop to explore Boolean construction.
+Stratum Engine is a Windows x64 game engine built around a small Core and versioned native modules. Use Stratum Editor to build levels with editable brushes, place objects, and author native MaterialX materials. You can preview materials in OpenGL or Vulkan and apply them to objects or individual brush faces.
+
+The [MaterialX Editor guide](docs/MATERIAL_TEXTURES.md) shows how to create a material, connect separate maps, and work with a packed texture. The [material system roadmap](docs/MATERIAL_SYSTEM_PROGRESS.md) tracks support for rendering and authoring features.
+
 ## Quick start
 
 Requires Windows 10/11 x64, Visual Studio 2022 or Build Tools with Desktop development with C++ (v143 and Windows SDK), CMake 3.28+, PowerShell, Node.js 22.13+ with npm, and a GPU driver supporting OpenGL 4.5 Core. See [third-party dependencies](docs/THIRD_PARTY_DEPENDENCIES.md) for the native shader and image libraries.
@@ -35,8 +38,6 @@ npm start
 ```
 
 Open `examples/BrushWorkshop/BrushWorkshop.stratum` from **Browse** or create a new blank project. Use **Editing Mode → Geometry Editing** to create brushes and work with their faces, edges and vertices.
-
-See [Working with texture maps](docs/MATERIAL_TEXTURES.md) to connect a color image and packed PBR data in the same material.
 
 | Key | Action |
 | --- | --- |

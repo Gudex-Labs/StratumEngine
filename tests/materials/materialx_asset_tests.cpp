@@ -67,6 +67,11 @@ int main(int argc,char** argv){try{
     }
     const auto moved=replace(mapped,"name=\"base_tex\" type=\"color3\"","name=\"base_tex\" type=\"color3\" xpos=\"100\" ypos=\"200\"");
     check(library.generate(moved)==report,"Editor positions changed upstream shader source or resource interface");
+    const auto annotated=replace(mapped,"<materialx version=\"1.39\">",
+        "<materialx version=\"1.39\"><!--stratum-box [\"box1\",12,20,240,160,\"Texture maps\"]-->");
+    const auto annotatedXml=library.inspect(annotated).at("xml").get<std::string>();
+    check(annotatedXml.find("<!--stratum-box ")!=annotatedXml.npos,"Editor comments survive native serialization");
+    check(library.generate(annotatedXml)==report,"Editor comments changed upstream shader source or resource interface");
     reject(library,replace(mapped,baseId,"../base.png"),"external file path");
     reject(library,replace(mapped,roughId,"C:/secret.png"),"absolute file path");
     reject(library,replace(mapped,"nodename=\"rough_tex\"","nodename=\"base_tex\""),"mismatched types");

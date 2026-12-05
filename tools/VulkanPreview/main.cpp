@@ -3,8 +3,13 @@ namespace {
 using namespace stratum::vkpreview;
 using namespace stratum::vkpreview::gpu;
 EditorSession* editorInput=nullptr;
+bool isolatedTest=false;
 bool closing=false,labView=false,textureView=true;unsigned aaView=0,shadowView=0;bool skyView=false,gridView=false;float exposureView=0;
-LRESULT CALLBACK wndProc(HWND w,UINT m,WPARAM wp,LPARAM lp){if(m==WM_CLOSE){closing=true;return 0;}if(editorInput){
+LRESULT CALLBACK wndProc(HWND w,UINT m,WPARAM wp,LPARAM lp){if(m==WM_CLOSE){closing=true;return 0;}
+if(isolatedTest&&((m>=WM_KEYFIRST&&m<=WM_KEYLAST)||(m>=WM_MOUSEFIRST&&m<=WM_MOUSELAST)||
+    m==WM_MOUSELEAVE||m==WM_KILLFOCUS||m==WM_CANCELMODE))
+    return DefWindowProcW(w,m,wp,lp);
+if(editorInput){
     if(m==WM_KEYDOWN&&!(lp&(1ll<<30))){
         if(wp>=VK_F1&&wp<=VK_F8){editorInput->projection(static_cast<size_t>(wp-VK_F1));return 0;}
         if(wp=='1'||wp=='2'){editorInput->preset(wp=='2');return 0;}
@@ -28,7 +33,10 @@ int runEditorPreview(Window& window,Preview& preview,bool test){
     auto& editor=*editorInput;unsigned stage=0;uint64_t base=0,selected=0,beforeMoveHash=0;Json originalCamera,originalTransform;VkExtent2D originalExtent{};
     if(test)editor.showOverlay(false);
     const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(70);
-    auto mouse=[&](UINT msg,WPARAM flags,int x,int y){SendMessageW(window.handle,msg,flags,MAKELPARAM(x,y));};
+    auto mouse=[&](UINT msg,WPARAM flags,int x,int y){
+        LRESULT result{};
+        editor.surface().input().handle(msg,flags,MAKELPARAM(x,y),result);
+    };
     bool complete=false;unsigned projectionIndex=1;
     while(!closing&&!complete){
         MSG message{};while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){if(message.message==WM_QUIT)closing=true;TranslateMessage(&message);DispatchMessageW(&message);}if(closing)break;
@@ -63,7 +71,8 @@ int runEditorPreview(Window& window,Preview& preview,bool test){
             for(const auto& a:axes){const auto from=a.at("from").get<std::array<float,2>>(),to=a.at("to").get<std::array<float,2>>();const float dx=to[0]-from[0],dy=to[1]-from[1],len=std::hypot(dx,dy);if(len<20)continue;const int x=int(std::lround(to[0])),y=int(std::lround(to[1])),nx=int(std::lround(to[0]+30*dx/len)),ny=int(std::lround(to[1]+30*dy/len));if(x<5||y<5||nx<5||ny<5||x>=int(extent.width)-5||nx>=int(extent.width)-5||y>=int(extent.height)-5||ny>=int(extent.height)-5)continue;mouse(WM_LBUTTONDOWN,MK_LBUTTON,x,y);mouse(WM_MOUSEMOVE,MK_LBUTTON,nx,ny);mouse(WM_LBUTTONUP,0,nx,ny);dragged=true;break;}
             require(dragged,"No visible translation gizmo axis for integration test");++stage;break;}
         case 8:
-            require(editor.transform(selected)!=originalTransform&&preview.pixelHash()!=beforeMoveHash,"Gizmo drag did not change actual World and rendered image");editor.undo();++stage;break;
+            require(editor.transform(selected)!=originalTransform,"Gizmo drag did not change World transform");
+            require(preview.pixelHash()!=beforeMoveHash,"Gizmo drag did not change rendered pixels");editor.undo();++stage;break;
         case 9:
             require(editor.transform(selected)==originalTransform&&preview.pixelHash()==beforeMoveHash,"Undo did not restore the World and rendered scene");originalExtent=preview.extent();require(SetWindowPos(window.handle,nullptr,0,0,800,520,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE)!=0,"Editor resize failed");++stage;break;
         case 10:if(preview.extent().width!=originalExtent.width||preview.extent().height!=originalExtent.height)complete=true;break;
@@ -75,7 +84,7 @@ int runEditorPreview(Window& window,Preview& preview,bool test){
 }
 int main(int argc,char** argv){try{
     bool test=false,validation=false,editorMode=false;std::filesystem::path galleryPath;for(int i=1;i<argc;++i){std::string_view arg=argv[i];if(arg=="--test")test=true;else if(arg=="--editor")editorMode=true;else if(arg=="--validation")validation=true;else if(arg=="--gallery"&&i+1<argc)galleryPath=argv[++i];else if(arg=="--version"){std::cout<<"0.1.0-vulkan-preview.3c2\n";return 0;}else throw std::runtime_error("Usage: StratumVulkanPreview [--test] [--validation] [--gallery <directory>] [--editor]");}
-    SetProcessDPIAware();Window window;Preview preview(window.handle,test,validation);struct InputScope{~InputScope(){editorInput=nullptr;}} inputScope;preview.init(galleryPath);if(editorMode){editorInput=&preview.enableEditor();SetWindowTextW(window.handle,L"Stratum Vulkan Editor Preview - F1-F8 Views / QWER Tools / F Focus");}if(!galleryPath.empty()&&!test){shadowView=1024;skyView=true;}if(!galleryPath.empty()&&!editorMode)SetWindowTextW(window.handle,L"Stratum Vulkan Gallery - 1 Yard / 2 Lab / T Textures / A AA / S Shadows / K Sky / G Grid / +/- EV / Esc");
+    isolatedTest=test;SetProcessDPIAware();Window window;Preview preview(window.handle,test,validation);struct InputScope{~InputScope(){editorInput=nullptr;}} inputScope;preview.init(galleryPath);if(editorMode){editorInput=&preview.enableEditor();SetWindowTextW(window.handle,L"Stratum Vulkan Editor Preview - F1-F8 Views / QWER Tools / F Focus");}if(!galleryPath.empty()&&!test){shadowView=1024;skyView=true;}if(!galleryPath.empty()&&!editorMode)SetWindowTextW(window.handle,L"Stratum Vulkan Gallery - 1 Yard / 2 Lab / T Textures / A AA / S Shadows / K Sky / G Grid / +/- EV / Esc");
     if(editorMode){return runEditorPreview(window,preview,test);}
     bool resized=false,verifiedResize=false;VkExtent2D initial{};uint32_t beforeResize=0;uint64_t texturedHash=0,yardHash=0;bool textureVerified=false,labRequested=false,labVerified=false;uint32_t postStage=0;uint64_t baseline=0;bool postVerified=false,hdrVerified=false,lightingVerified=false;uint32_t lightingStage=0;uint64_t lightingHash=0;
     const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(60);
