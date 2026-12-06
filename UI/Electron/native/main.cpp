@@ -502,6 +502,22 @@ int wmain(int argc,wchar_t** argv) {
 #endif
                     }
                 }
+                else if(method=="environment"){
+                    const auto texture=p.at("texture").get<std::string>();
+                    const auto intensity=p.at("intensity").get<float>(),yaw=p.at("yaw").get<float>();
+                    const auto& quality=p.at("samples");
+                    if(texture.size()>128||texture.find('\0')!=std::string::npos||!quality.is_number_integer()||
+                       (quality!=8&&quality!=16&&quality!=32))
+                        throw std::invalid_argument("Invalid HDRI lighting settings");
+                    const auto samples=quality.get<uint32_t>();
+                    const auto env=get<StratumDemoEnvironmentFunctions>(m,STRATUM_DEMO_ENVIRONMENT_ID);
+                    require(env.api->set(env.ctx,texture.c_str(),intensity,yaw,samples),"Set environment lighting");
+#ifdef STRATUM_VULKAN_EDITOR
+                    swapchain.setEnvironment(texture,intensity,yaw,samples);
+                    materialPreview.setEnvironment(texture,intensity,yaw,samples);
+#endif
+                    dirty=true;result=true;
+                }
                 else if(method=="thumbnail")result=thumbnail(m,p,++tag);
                 else if(method=="materialThumbnail")result=thumbnail(m,p,++tag,true
 #ifdef STRATUM_VULKAN_EDITOR

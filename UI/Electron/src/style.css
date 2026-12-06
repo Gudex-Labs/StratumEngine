@@ -65,6 +65,16 @@ footer{height:2.6em;flex:none;display:flex;align-items:center;gap:.4em;backgroun
 .project-content .asset-query{max-width:320px}
 .project-content select{background:#252529;color:#ddd;border:1px solid #3b3b3f}
 .world-details-host{min-height:0;overflow:auto}
+.environment-settings{display:grid;gap:.75em;padding:.8em}
+.environment-settings label{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.4em;color:var(--text)}
+.environment-settings label>select,.environment-settings label>input{grid-column:1/-1;width:100%;min-width:0}
+.environment-settings select{background:var(--input);border:1px solid var(--control-border);padding:.4em;color:inherit}
+.environment-settings input[type=range]{margin:0;accent-color:var(--accent)}
+.environment-settings output{color:var(--muted);font-variant-numeric:tabular-nums}
+.environment-settings>button{justify-self:start}
+.environment-settings p{margin:0;color:var(--muted);font-size:.92em}
+.environment-settings p.environment-warning{color:#dfa77b}
+.environment-actions{display:flex;flex-wrap:wrap;justify-content:space-between;gap:.45em}
 .geometry-panel{border-bottom:1px solid #37373a;padding:3px 4px 7px}
 .geometry-panel details{border-bottom:1px solid #343438;padding-bottom:4px}
 .geometry-panel summary{padding:5px;background:#252528;cursor:pointer}

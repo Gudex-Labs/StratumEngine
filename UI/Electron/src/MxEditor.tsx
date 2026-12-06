@@ -16,7 +16,7 @@ type Page={offset:number;total:number;items:Definition[]};
 type PreviewMode='lit'|'color'|'roughness';
 type PreviewRequest={primitive:string;camera:typeof initialCamera;xml?:string;stage?:boolean};
 type OrbitRequest={source:string;request:PreviewRequest};
-declare global {interface Window{mxEditor:{call:(action:string,args?:unknown)=>Promise<unknown>}}}
+declare global {interface Window{mxEditor:{call:(action:string,args?:unknown)=>Promise<unknown>;onEnvironmentChanged:(callback:()=>void)=>()=>void}}}
 const api=(action:string,args?:unknown)=>window.mxEditor.call(action,args);
 const thumbnail=(id:string)=>api('textureThumbnail',{id}) as Promise<string|null>;
 const initialCamera={yaw:-130,pitch:32,distance:350,panX:0,panY:0,lightYaw:-140,background:.03};
@@ -43,6 +43,7 @@ function Editor({initial}:{initial:Init}){
  const busyRef=useRef(false),dirty=xml!==saved,drag=useRef<{x:number;y:number;yaw:number;pitch:number}|null>(null);
  const orbit=useRef<ReturnType<typeof latestRunner<OrbitRequest,{frame:Frame;source:string}>>|undefined>(undefined);
  const orbitInFlight=useRef<Promise<unknown>|undefined>(undefined);
+ const [environmentRevision,refreshEnvironment]=useState(0),renderedEnvironment=useRef(0);
  const model=useMemo(()=>{try{return {values:readSurface(xml),error:''}}catch(e){return {values:undefined,error:String(e)}}},[xml]);
  useEffect(()=>{void api('dirty',dirty).catch(e=>setError(String(e)))},[dirty]);
  function previewRequest(source:string,p:string,c:typeof initialCamera,mode:PreviewMode,stage:boolean,previewDraft:boolean):PreviewRequest{
@@ -74,6 +75,12 @@ function Editor({initial}:{initial:Init}){
   return()=>{runner.close();orbit.current=undefined;};
  },[]);
  useEffect(()=>{void run()},[]);
+ useEffect(()=>window.mxEditor.onEnvironmentChanged(()=>refreshEnvironment(value=>value+1)),[]);
+ useEffect(()=>{
+  if(busy||renderedEnvironment.current===environmentRevision)return;
+  renderedEnvironment.current=environmentRevision;
+  orbitTo(camera);
+ },[environmentRevision,busy]);
  useEffect(()=>{
   let active=true;
   const refresh=()=>{void api('textures').then(items=>{if(active)setTextures(items as GraphTexture[]);}).catch(error=>{if(active)setError(String(error));});};

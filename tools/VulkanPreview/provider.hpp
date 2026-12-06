@@ -1,4 +1,5 @@
 #pragma once
+#include <stratum/materialx_environment.hpp>
 #include "scene.hpp"
 #include <stratum/graphics.h>
 #include <stratum/materialx_graphics.h>
@@ -52,6 +53,7 @@ struct MxCapture {
     std::map<std::string,std::shared_ptr<const TextureImage>> samplers;
     Mat4 model=Mat4::Identity(),vp=Mat4::Identity();
     Vec3 eye{},light{};std::array<float,4> clear{};
+    StratumMxEnvironment environment=stratum::mxenv::defaults;
 };
 struct MxSceneDraw {
     std::shared_ptr<const nlohmann::json> report;
@@ -174,7 +176,7 @@ public:
         *out=s.next++;s.mxPrograms.emplace(*out,MxProgram{std::move(names),std::move(report)});return STRATUM_OK;
     });}
     static StratumResult STRATUM_CALL mxDraw(void* p,const StratumMxDraw* d) noexcept {return call(p,[&](Provider& s)->StratumResult{
-        check(d&&d->base.size==sizeof(*d)&&s.recording&&d->base.mode==STRATUM_LIT ,"MaterialX capture draw");
+        check(d&&(d->base.size==sizeof(*d)||d->base.size==offsetof(StratumMxDraw,environment))&&s.recording&&d->base.mode==STRATUM_LIT,"MaterialX capture draw");
         const auto& m=s.mxMeshes.at(d->base.mesh);const auto& base=m.base;const auto& program=s.mxPrograms.at(d->base.program);const auto& names=program.names;
         check(program.report||s.mxCapture.vertices.empty(),"MaterialX preview draw budget");
         if(program.report&&(s.batch.mxDraws.size()>=512||base.vertex_count>100000||base.index_count>300000)){
@@ -184,6 +186,8 @@ public:
         }
         check(d->texture_count==names.size()&&base.topology==STRATUM_TRIANGLES&&base.index_count&&base.index_count%3==0&&base.vertex_count<=100000&&base.index_count<=300000,"MaterialX capture geometry");
         const auto& b=s.buffers.at(base.vertices);const auto& ib=s.buffers.at(base.indices);MxCapture capture;
+        if(d->base.size==sizeof(*d)&&d->environment.samples)capture.environment=d->environment;
+        check(stratum::mxenv::valid(capture.environment),"MaterialX capture environment");
         std::copy_n(d->base.model,16,capture.model.data());capture.vp=s.batch.vp;capture.eye=s.batch.cameraEye;capture.light=s.batch.sun;std::copy_n(s.batch.clear,4,capture.clear.data());
         capture.vertices.reserve(base.vertex_count);for(uint32_t i=0;i<base.vertex_count;++i){const auto at=size_t(i)*base.stride;
             capture.vertices.push_back({{field(b,at,base.position,Vec3{}),field(b,at,base.normal,Up),field(b,at,base.uv,Vec2{}),field(b,at,base.color,Vec4{1,1,1,1})},field(b,at,m.tangent,Vec3{}),field(b,at,m.bitangent,Vec3{})});}
@@ -242,6 +246,14 @@ public:
     ~Gallery(){if(instance){if(started)demo.stop(instance);demo.shutdown(instance);demo.destroy(instance);}}
     void startDemo(){if(instance)throw std::logic_error("RenderDemo already started");demo.size=sizeof(demo);check(StratumQueryModule(STRATUM_ABI_VERSION,&demo),"RenderDemo query");check(demo.create(&host,&instance),"RenderDemo create");check(demo.initialize(instance),"RenderDemo init");check(demo.start(instance),"RenderDemo start");started=true;}
     void attach(Resolver resolver){if(world||instance||!resolver)throw std::logic_error("Invalid shared World attachment");external=std::move(resolver);startDemo();}
+    void setEnvironment(const std::string& texture,float intensity,float yaw,uint32_t samples){
+        StratumService service{sizeof(service)};
+        check(query(this,STRATUM_DEMO_ENVIRONMENT_ID,1,&service),"Environment lighting service");
+        if(service.functions_size!=sizeof(StratumDemoEnvironmentFunctions)||!service.functions)
+            throw std::runtime_error("Environment lighting ABI mismatch");
+        const auto& api=*static_cast<const StratumDemoEnvironmentFunctions*>(service.functions);
+        check(api.set(service.context,texture.c_str(),intensity,yaw,samples),"Set environment lighting");
+    }
     size_t load(const std::filesystem::path& root){if(world||instance||external)throw std::logic_error("Gallery already attached");world=std::make_unique<stratum::world::World>();add(STRATUM_WORLD_ID,worldApi,world.get());add(STRATUM_WORLD_BRUSH_ID,brushApi,world.get());add(STRATUM_WORLD_BRUSH_SURFACE_ID,surfaceApi,world.get());add(STRATUM_WORLD_PREVIEW_MATERIAL_ID,materialApi,world.get());add(STRATUM_WORLD_TEXTURE_ID,textureRefs,world.get());add(STRATUM_WORLD_MATERIAL_LINK_ID,linkRefs,world.get());auto scene=read(root/"Maps/Untitled.stratumscene");auto manifest=read(root/"Source Lighting Gallery.stratum");world->request("load",{{"project",manifest.at("id")},{"scene",scene}});startDemo();return scene.at("entities").size();}
     stratum::world::Json request(std::string_view command,const stratum::world::Json& args){if(!world)throw std::logic_error("Shared World is edited through the bridge");return world->request(command,args);}
     Batch submit(const StratumDemoFrame& f,const StratumDemoViewport& v){StratumService svc{sizeof(svc)};check(query(this,STRATUM_DEMO_VIEWPORT_ID,1,&svc),"RenderDemo viewport service");StratumRenderHandle frameTarget{};check(static_cast<const StratumDemoViewportFunctions*>(svc.functions)->frame(svc.context,&f,&v,&frameTarget),"RenderDemo frame");return provider.batch;}

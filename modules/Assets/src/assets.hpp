@@ -17,7 +17,7 @@ public:
     uint64_t texture_revision() const noexcept {return textureRevision_;}
     uint64_t material_revision() const noexcept {return materialRevision_;}
     StratumResult texture(const char*,StratumTextureReply,void*);
-    StratumResult image(const char*,StratumTextureImageReply,void*,bool linearData=false);
+    StratumResult image(const char*,StratumTextureImageReply,void*,uint32_t version=STRATUM_TEXTURE_IMAGE_VERSION);
     StratumResult texture_settings(const char*,StratumTextureSettings*);
 private:
     struct Record {std::string id;bool folder{};};
@@ -27,7 +27,7 @@ private:
     uint64_t textureRevision_=1,materialRevision_=1;
     using AssetStamps=std::map<std::string,std::pair<std::filesystem::file_time_type,uintmax_t>>;
     AssetStamps textureStamps_,materialStamps_;
-    std::map<std::pair<std::string,bool>,TextureImage> textureCache_;
+    std::map<std::pair<std::string,uint32_t>,TextureImage> textureCache_;
     size_t textureCacheBytes_=0;
     std::map<std::string,Record> records_;
     std::unique_ptr<materials::mxasset::Library> materialx_;

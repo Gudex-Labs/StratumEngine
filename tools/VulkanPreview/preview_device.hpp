@@ -659,13 +659,6 @@ public:
     std::vector<uint8_t> materialXFrame(const mxvk::Json& report,const MxCapture& draw,uint32_t side,uint32_t& compiled,bool stage,bool flat){
         require(offscreenMaterial_&&side==384&&!draw.indices.empty()&&!draw.vertices.empty(),"Invalid MaterialX Vulkan preview");
         require(report.at("compiler")=="MaterialX ShaderGen"&&report.at("execution")=="not-executed"&&report.at("previewCompatibility").at("opaqueStandardSurface")==true,"Unsupported MaterialX Vulkan preview contract");
-        VK(vkWaitForFences(device_,1,&fence_,VK_TRUE,timeoutNs));collectTime();
-        if(dirty_||!materialColor_.image)recreateMaterialTarget(side);
-        const auto& shader=report.at("vulkan");const auto vertex=shader.at("vertex").get<std::string>(),fragment=shader.at("fragment").get<std::string>();
-        compiled=0;
-        if(!mxPipeline_||vertex!=mxPipeline_->vertex||fragment!=mxPipeline_->fragment){
-            auto replacement=buildMxPipeline(vertex,fragment);if(mxPipeline_)freeMxPipeline(*mxPipeline_);mxPipeline_=std::move(replacement);compiled=1;
-        }
         Batch scene;
         scene.sun=draw.light;std::copy_n(draw.clear.data(),4,scene.clear);
         if(stage){
@@ -678,6 +671,12 @@ public:
             appendPreview(scene,geometry);
         }
         externalFrame(std::move(scene),draw.vp,draw.eye,side,side,false,false,true,false,0,PreviewOverlay{});
+        if(dirty_||!materialColor_.image)recreateMaterialTarget(side);
+        const auto& shader=report.at("vulkan");const auto vertex=shader.at("vertex").get<std::string>(),fragment=shader.at("fragment").get<std::string>();
+        compiled=0;
+        if(!mxPipeline_||vertex!=mxPipeline_->vertex||fragment!=mxPipeline_->fragment){
+            auto replacement=buildMxPipeline(vertex,fragment);if(mxPipeline_)freeMxPipeline(*mxPipeline_);mxPipeline_=std::move(replacement);compiled=1;
+        }
         updateMxResources(report,draw);
         mxRendering_=true;
         try{record(images_.front());mxRendering_=false;}catch(...){mxRendering_=false;throw;}

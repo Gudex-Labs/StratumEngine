@@ -43,6 +43,7 @@ struct Program {
     bool world_mapping{}, materialx{};
     uint32_t mx_texture_count{};
     GLint mx_light_count{-1},mx_light_type{-1},mx_light_direction{-1},mx_light_color{-1},mx_light_intensity{-1};
+    GLint mx_env_matrix{-1},mx_env_mips{-1},mx_env_samples{-1},mx_env_intensity{-1};
     GLint preview{-1},shadow{-1},light_vp{-1},cascade_count{-1},cascade_vp{-1},cascade_params{-1},shadow_forward{-1};
 };
 struct Timing { Name query; uint64_t tag{}; bool pending{}; };

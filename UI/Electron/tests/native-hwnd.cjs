@@ -8,6 +8,7 @@ const {app,BaseWindow,BrowserWindow,WebContentsView,desktopCapturer,screen,nativ
 const {Bridge}=require('../desktop/bridge.cjs');
 const {descriptor}=require('../desktop/hwnd-presentation.cjs');
 const {outlineMasks,countOrange,hasBothOutlines}=require('./hwnd-outline-qa.cjs');
+const {directionalHdri}=require('./hdri-fixture.cjs');
 
 const root=path.resolve(__dirname,'../../..');
 const vulkan=process.argv.includes('--vulkan');
@@ -593,6 +594,29 @@ async function run(){
       await asset('materialxSave',{id:mxAsset.id,expectedXml:mxSaved.originalXml,xml:changedMX});
       const changedScene=await mxWait('live-save',mxIds,graphGeometry,graphView,mxCamera,2,lastSceneMX.status.stats.presented,p=>regionDiff(lastSceneMX.shot,p.shot,p.regions[0]).changed>20&&p.regions.slice(1).every(region=>regionDiff(lastSceneMX.shot,p.shot,region).fraction<.03));
       assert.deepEqual(await world('export'),mxSceneState,'Material save does not edit World');
+      const hdrFile=path.join(previewRoot,'Viewport.hdr');
+      fs.writeFileSync(hdrFile,directionalHdri());
+      const hdr=await asset('importTexture',{folder:'',source:hdrFile,hdri:true});
+      const lighting={texture:hdr.id,intensity:.5,yaw:0,samples:16};
+      // From the side, the cubical faces reflect the panorama's red and blue
+      // lobes. Viewed from above, the rotation is almost symmetric at the pole.
+      const hdrCamera=await requestCamera('HDRI side view',{mode:'lit',projection:'left',selection:[],focusRequest:2,previewLighting:false,shadowSize:0,sky:false,gameView:true},c=>c.projection==='left');
+      const hdrView={...graphView,camera:hdrCamera.frame,viewport:{...graphView.viewport,up:hdrCamera.up}};
+      const hdrGeometry=await world('selectionOutlines',{ids:mxIds,view:hdrView});
+      const studioScene=await mxWait('Studio side',mxIds,hdrGeometry,hdrView,hdrCamera,2,changedScene.status.stats.presented,()=>true);
+      await bridge.request('environment',lighting);
+      const hdrScene=await mxWait('HDRI',mxIds,hdrGeometry,hdrView,hdrCamera,2,studioScene.status.stats.presented,p=>
+        p.regions.slice(0,2).every(region=>regionDiff(studioScene.shot,p.shot,region).changed>20));
+      await bridge.request('environment',{...lighting,yaw:180});
+      const turnedScene=await mxWait('HDRI rotation',mxIds,hdrGeometry,hdrView,hdrCamera,2,hdrScene.status.stats.presented,p=>
+        regionDiff(hdrScene.shot,p.shot,p.regions[1]).changed>20);
+      await bridge.request('environment',{...lighting,yaw:180,intensity:0});
+      const darkScene=await mxWait('HDRI intensity',mxIds,hdrGeometry,hdrView,hdrCamera,2,turnedScene.status.stats.presented,p=>
+        p.regions.slice(0,2).every(region=>regionDiff(turnedScene.shot,p.shot,region).changed>20));
+      assert.equal(darkScene.status.stats.materialXScene.compiles,changedScene.status.stats.materialXScene.compiles);
+      assert.deepEqual(await world('export'),mxSceneState,'Environment lighting does not edit World');
+      await bridge.request('environment',{texture:'',intensity:.6,yaw:0,samples:8});
+      console.log('PASS Vulkan viewport HDRI import, rotation and intensity without recompilation');
       // Top face of a box Brush is source face 1; the other faces keep their material.
       await world('clear');
       const brushMX=(await world('create',{name:'Vulkan MX Brush',components:{brush:{primitive:'box',size:[180,180,180],segments:16,operation:'add'}}})).affected;

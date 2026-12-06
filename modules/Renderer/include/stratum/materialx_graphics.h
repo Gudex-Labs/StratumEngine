@@ -25,10 +25,15 @@ typedef struct StratumMxVkProgramDesc {
     const char* report;
     uint32_t report_size;
 } StratumMxVkProgramDesc;
+typedef struct StratumMxEnvironment {
+    float intensity, yaw_degrees;
+    uint32_t samples, radiance_mips, latlong;
+} StratumMxEnvironment;
 typedef struct StratumMxDraw {
     StratumDraw base;
     uint32_t texture_count;
     StratumRenderHandle textures[STRATUM_MX_TEXTURE_LIMIT];
+    StratumMxEnvironment environment; /* Zero samples selects the built-in defaults. */
 } StratumMxDraw;
 typedef struct StratumMaterialXGraphicsFunctions {
     StratumResult (STRATUM_CALL *mesh)(void*,const StratumMxMeshDesc*,StratumRenderHandle*);

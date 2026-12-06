@@ -2,6 +2,15 @@
 
 In **Content Browser**, right-click the asset area and choose **Material** to create a native `.mtlx` asset. Name it, then double-click to open it. The **Graph**, **Surface**, and **MaterialX XML** tabs edit the same document.
 
+## Light materials with an HDRI
+
+1. Open **Window → Environment Lighting** in Stratum Editor.
+2. Select **Studio** or a 2:1 equirectangular HDR asset from the project. **Import HDRI…** adds a Radiance `.hdr` image to Project Content and selects it.
+3. Set **Intensity** to adjust the brightness of indirect light and reflections. Set **Rotation** to turn the environment around the scene’s vertical axis. Increase **Reflection Samples** for smoother highlights at a higher GPU cost.
+4. Select **Apply**. The project saves these settings in `Config/Environment.json` and uses them in the lit viewport and the MaterialX preview. Project settings apply to every level. **Restore Studio Defaults** resets the controls.
+
+The viewport's Sky control still governs the visible background. Stratum uses Studio lighting if a previously selected HDRI asset becomes unavailable, and resumes using the HDRI when the asset is restored.
+
 ## Build a graph
 
 - Use **Add Node** and choose **Image Texture**. Select a project image on the node. Choose **Color (RGB)** for a diffuse map, **Color + Alpha (RGBA)** to separate channels, **Grayscale data** for a scalar map, or **Normal or vector data** for a normal map.

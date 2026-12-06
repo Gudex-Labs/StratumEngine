@@ -1,5 +1,8 @@
 #pragma once
+#include <stratum/materialx_graphics.h>
+#include <stratum/math/math.hpp>
 #include <array>
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <string_view>
@@ -12,10 +15,22 @@
 namespace stratum::mxenv {
 inline constexpr uint32_t width=64,height=32,mips=7,samples=8;
 inline constexpr float intensity=0.6f;
+inline constexpr float pi=3.14159265358979323846f;
+inline constexpr StratumMxEnvironment defaults{intensity,0,samples,mips,0};
 inline constexpr std::string_view radiance="u_envRadiance", irradiance="u_envIrradiance";
 inline constexpr std::string_view radianceId="@stratum/studio-radiance", irradianceId="@stratum/studio-irradiance";
 inline constexpr std::string_view resource(std::string_view name) noexcept {
     return name==radiance?radianceId:name==irradiance?irradianceId:std::string_view{};
+}
+inline bool valid(const StratumMxEnvironment& e) noexcept {
+    return std::isfinite(e.intensity)&&e.intensity>=0&&e.intensity<=4&&
+           std::isfinite(e.yaw_degrees)&&std::abs(e.yaw_degrees)<=180&&
+           (e.samples==8||e.samples==16||e.samples==32)&&e.radiance_mips>=1&&e.radiance_mips<=11&&e.latlong<=1;
+}
+inline auto matrix(const StratumMxEnvironment& e) noexcept {
+    using namespace stratum::math;
+    const auto yaw=RotationZ(-e.yaw_degrees*pi/180.f);
+    return FromLinear(e.latlong?RotationX(-pi/2.f)*yaw:yaw);
 }
 // Inputs are positive finite normal half values in [0.1, 4]; rounded binary16.
 inline uint16_t half(float f) noexcept {
@@ -32,7 +47,6 @@ inline std::array<float,3> evaluate(float x,float y,float z,bool diffuse) noexce
             .34f+.24f*sky+1.10f*q(d1)+1.55f*q(d2)};
 }
 inline std::vector<uint16_t> pixels(bool diffuse){
-    constexpr float pi=3.14159265358979323846f;
     std::vector<uint16_t> data;data.reserve(width*height*4);
     for(uint32_t row=0;row<height;++row){
         const float lat=pi*(.5f-(float(row)+.5f)/height),c=std::cos(lat),y=std::sin(lat);

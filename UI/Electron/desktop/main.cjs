@@ -2,6 +2,7 @@
 const {app,BrowserWindow,ipcMain,session,clipboard,dialog,shell,screen}=require('electron');
 const path=require('node:path');const fs=require('node:fs');const {pathToFileURL}=require('node:url');const {Bridge}=require('./bridge.cjs');
 const graphics=require('./graphics-settings.cjs');
+const environment=require('./environment-settings.cjs');
 const {ProjectStore,createProject,readProject,updateProject,projectName}=require('./projects.cjs');
 let project=null,projects,projectBusy=false,projectWarning='',selectedParent=null;
 const {Assets}=require('./assets.cjs');
@@ -30,6 +31,7 @@ const root=path.resolve(__dirname,'../../..');const dev=process.env.STRATUM_EDIT
 const startUrl=dev?'http://127.0.0.1:5176/':pathToFileURL(path.join(__dirname,'../dist/index.html')).href;
 let win,editorContents,bridge,starting,level,assets,closing=false,checkingClose=false,pageLoading=false,pageEpoch=0;let logs=[];
 let graphicsStore,desiredApi='OpenGL',activeApi=null,graphicsWarning='',switching=false;
+let environmentState=null,environmentBusy=false;
 const nativeConfig=process.env.STRATUM_NATIVE_CONFIG==='Debug'?'Debug':'Release';
 function graphicsState(){return {preferred:graphicsStore.read().api,requested:desiredApi,active:bridge&&!bridge.closed?activeApi:null,warning:graphicsWarning,available:{OpenGL:fs.existsSync(graphics.bridgePath(root,nativeConfig,'OpenGL')),Vulkan:fs.existsSync(graphics.bridgePath(root,nativeConfig,'Vulkan'))}};}
 function requireStable(){if(switching)throw new Error('Graphics API restart in progress');}
@@ -100,6 +102,8 @@ async function connect(){
       await opened.initialize();
       const content=new Assets(active,b,opened,dialog,win,shell);
       await content.initialize();
+      const lighting=environment.read(active);
+      await b.request('environment',lighting.value);
       if(project?.id!==active.id)throw new Error('Project changed during startup');
       // Before exposing an editable session, verify real Vulkan WSI and a frame.
       // The editor has not opened its transparent viewport aperture yet.
@@ -112,7 +116,7 @@ async function connect(){
           await b.request('hwndSuspend');
         }catch(error){throw new graphics.GraphicsStartupError(error);}
       }
-      level=opened;assets=content;activeApi=api;return {...r,graphicsWarning};
+      level=opened;assets=content;environmentState=lighting;activeApi=api;return {...r,graphicsWarning};
     }catch(error){await graphics.stopBridge(b);throw error;}
   };
   starting=(async()=>{
@@ -245,6 +249,27 @@ app.whenReady().then(()=>{
   mxEditor=new (require('./mx-editor.cjs').MxEditorWindow)({BrowserWindow,dialog,url:new URL('mx-editor.html',startUrl).href,owner:()=>project&&!switching&&!closing&&bridge&&!bridge.closed?assets:null});
   ipcMain.handle('stratum:mx-editor',(e,action,args)=>mxEditor.action(e,action,args));
   ipcMain.handle('stratum:texture-editor',(e,action,args)=>textureEditor.action(e,action,args));
+  ipcMain.handle('stratum:environment',async(e,action,value)=>{
+    sender(e);requireStable();
+    if(!project||!environmentState||viewportTransition()||!bridge||bridge.closed)throw Error('Connect the editor to edit environment lighting.');
+    if(action==='get')return environmentState;
+    if(action!=='apply'||environmentBusy||assets.operationBusy)throw Error('Wait for the current editor operation to finish.');
+    const owner=bridge,active=project,previous=environmentState.value;
+    const next=environment.settings(value,active.id);
+    environmentBusy=true;
+    try{
+      if(next.texture){
+        const asset=await assets.native('resolve',{id:next.texture});
+        if(!environment.isHdri(asset))throw Error('Choose a 2:1 latitude-longitude HDR texture.');
+      }
+      await owner.request('environment',next);
+      try{environment.write(active,next);}
+      catch(error){await owner.request('environment',previous).catch(e=>log(e.message));throw error;}
+      environmentState={value:next,warning:''};
+      mxEditor.environmentChanged();
+      return environmentState;
+    }finally{environmentBusy=false;}
+  });
   ipcMain.handle('stratum:assets',(e,command,args)=>{
     sender(e);requireStable();
     if(!project||!assets||!bridge||bridge.closed)throw new Error('Asset registry unavailable');
@@ -274,7 +299,7 @@ app.whenReady().then(()=>{
     if(action!=='apply')throw new Error('Unknown graphics settings command');
     graphics.requireApi(api);requireStable();
     if(assetEditorOpen())throw Error('Close the asset editor before switching graphics API');
-    if(starting||projectBusy||checkingClose||closing||assets?.operationBusy)throw new Error('Wait for the current editor operation to finish');
+    if(starting||projectBusy||checkingClose||closing||assets?.operationBusy||environmentBusy)throw new Error('Wait for the current editor operation to finish');
     if(!fs.existsSync(graphics.bridgePath(root,nativeConfig,api)))throw new Error('Selected native bridge is not built. Build with -VulkanPreview first.');
     if(api===desiredApi&&bridge&&!bridge.closed&&activeApi===api){graphicsStore.write(api);graphicsWarning='';return {restart:false};}
     switching=true;
@@ -305,6 +330,7 @@ app.whenReady().then(()=>{
     if(action==='current')return {project,warning:projectWarning};
     if(action==='list')return projects.list();
     return operation(async()=>{
+      if(environmentBusy)throw Error('Wait for environment settings to finish saving.');
       if(starting)throw new Error('Wait for engine startup to finish');
       if(action==='create'){requireManager();projectName(arg?.name);if(typeof arg?.description!=='string'||arg.description.length>2000)throw new Error('Invalid description');if(!selectedParent){const d=await dialog.showOpenDialog(win,{title:'Choose parent folder for new project',properties:['openDirectory','createDirectory']});if(d.canceled)return null;selectedParent=d.filePaths[0];}return activate(createProject(selectedParent,arg));}
       if(action==='chooseLocation'){requireManager();const d=await dialog.showOpenDialog(win,{title:'Choose project location',defaultPath:selectedParent||app.getPath('documents'),properties:['openDirectory','createDirectory']});if(d.canceled)return null;selectedParent=d.filePaths[0];return selectedParent;}
@@ -325,7 +351,7 @@ app.whenReady().then(()=>{
   win.on('close',e=>{
     if(textureEditor.active||mxEditor.active){e.preventDefault();(textureEditor.active?textureEditor:mxEditor).window.focus();return;}
     if(assetEditorOpen()){e.preventDefault();return;}
-    if(switching||starting){e.preventDefault();return;}
+    if(switching||starting||environmentBusy){e.preventDefault();return;}
     if(closing||!level||bridge?.closed){closing=true;return;}
     e.preventDefault();
     if(checkingClose)return;

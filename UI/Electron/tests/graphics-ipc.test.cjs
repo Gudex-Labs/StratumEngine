@@ -22,7 +22,7 @@ test('graphics IPC: cancel, switch, saved API, first-frame fallback and project 
  const electron={app,screen,BrowserWindow:Window,ipcMain:{handle:(name,fn)=>handlers.set(name,fn)},session:{defaultSession:{setPermissionRequestHandler(){},setPermissionCheckHandler(){},webRequest:{onHeadersReceived(){}}}},dialog:{showMessageBox:async()=>({response:0})},shell:{},clipboard:{}};
  class Native extends EventEmitter{constructor(exe){super();assert.equal(live,0,'two native children must never overlap');live++;this.api=exe.includes('Vulkan.exe')?'Vulkan':'OpenGL';launches.push(this.api);this.closed=false;this.child=new EventEmitter();Object.assign(this.child,{pid:1,exitCode:null,signalCode:null,killed:false});this.ready=Promise.resolve({protocol:1,version:versions[this.api],backend:'hwnd',graphicsContract:1,graphicsApi:this.api});this.configuration=0;}async request(m,p){requests.push(m);packets.push({m,p});if(m==='status'){if(holdStatus)return holdStatus;return {version:'native-status'};}if(m==='hwndConfigure')return {suspended:false,configuration:++this.configuration};if(m==='hwndStatus'){if(failFrame&&this.api==='Vulkan')throw new Error('first frame device lost');const drop=queuedDrop;queuedDrop=undefined;return {camera:{configuration:this.configuration,presented:1},stats:{presented:1,width:96,height:96,errors:0},events:[],...(drop?{drop}:{})};}return {}; }async close(){if(this.closed)return;this.closed=true;live--;this.child.exitCode=0;this.child.emit('exit',0);}}
  class Level{async initialize(){if(failProject)throw new Error('invalid level file');}run(task){return Promise.resolve().then(task);}async canReplace(){return holdReplace?holdReplace:allowReplace;}}
- class Assets{async initialize(){}async native(command,args){assert.equal(command,'resolve');if(args.id==='mat')return {kind:'material',material:{preset:'brick',tint:[.2,.3,.4]}};if(args.id==='mx')return {kind:'materialx'};if(args.id==='geo')return {kind:'primitive',primitive:'cube'};return {kind:'file'};}async action(command,args){assetActions.push({command,args});return {revision:1,entities:[]};}}
+ class Assets{async initialize(){}async native(command,args){assert.equal(command,'resolve');if(args.id==='mat')return {kind:'material',material:{preset:'brick',tint:[.2,.3,.4]}};if(args.id==='mx')return {kind:'materialx'};if(args.id==='geo')return {kind:'primitive',primitive:'cube'};if(args.id==='project:1')return {kind:'texture',texture:{width:1024,height:512,format:3}};return {kind:'file'};}async action(command,args){assetActions.push({command,args});return {revision:1,entities:[]};}}
  const originalLoad=Module._load,originalExists=fs.existsSync,originalPlatform=Object.getOwnPropertyDescriptor(process,'platform'),oldApi=process.env.STRATUM_GRAPHICS_API;delete process.env.STRATUM_GRAPHICS_API;
  Module._load=function(name,parent,...args){if(isEditorMain(parent?.filename)){if(name==='electron')return electron;if(name==='./bridge.cjs')return {Bridge:Native};if(name==='./projects.cjs')return {ProjectStore:class{openRecent(){return project;}remember(){return '';}}};if(name==='./levels.cjs')return {LevelSession:Level};if(name==='./assets.cjs')return {Assets};if(name==='./project-window.cjs')return {ProjectWindowLayout:class{enterEditor(){}enterManager(){}}};}return originalLoad.call(this,name,parent,...args);};
  fs.existsSync=f=>String(f).endsWith('StratumEditorBridgeVulkan.exe')?!missingVulkan:String(f).endsWith('StratumEditorBridge.exe')?true:originalExists(f);Object.defineProperty(process,'platform',{value:'win32',configurable:true});
@@ -34,6 +34,16 @@ test('graphics IPC: cancel, switch, saved API, first-frame fallback and project 
   const req=handlers.get('stratum:request'),event=()=>({sender:win.webContents,senderFrame:win.webContents.mainFrame});
   const foreign={sender:{},senderFrame:win.webContents.mainFrame};
   const subframe={sender:win.webContents,senderFrame:{url:win.webContents.mainFrame.url,parent:win.webContents.mainFrame}};
+  const setEnvironment=handlers.get('stratum:environment');
+  await assert.rejects(setEnvironment(foreign,'get'),/Untrusted IPC sender/);
+  const studio={texture:'',intensity:.6,yaw:0,samples:8};
+  assert.deepEqual((await invoke('environment','get')).value,studio);
+  const hdri={texture:'project:1',intensity:1.4,yaw:35,samples:16};
+  await assert.rejects(invoke('environment','apply',{...hdri,texture:'other:1'}),/HDRI from this project/);
+  await assert.rejects(invoke('environment','apply',{...hdri,texture:'project:2'}),/latitude-longitude/);
+  assert.deepEqual((await invoke('environment','apply',hdri)).value,hdri);
+  assert.deepEqual(packets.at(-1),{m:'environment',p:hdri});
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir,'Config','Environment.json'))),{schemaVersion:1,...hdri});
   await assert.rejects(req(foreign,'hwndStatus'),/Untrusted IPC sender/);
   await assert.rejects(req(subframe,'hwndConfigure',{}),/Untrusted IPC sender/);
   await assert.rejects(req({...event(),senderFrame:null},'shader',{name:'scene.frag'}),/Untrusted IPC sender/);
@@ -97,6 +107,8 @@ test('graphics IPC: cancel, switch, saved API, first-frame fallback and project 
   allowReplace=false;assert.deepEqual(await invoke('graphics','apply','Vulkan'),{cancelled:true});assert.equal(store.read().api,'OpenGL');assert.equal(live,1);assert.equal(reloads,0);
   allowReplace=true;missingVulkan=true;await assert.rejects(invoke('graphics','apply','Vulkan'),/not built/);assert.equal(live,1);missingVulkan=false;
   assert.deepEqual(await invoke('graphics','apply','Vulkan'),{restart:true});assert.equal(live,0);assert.equal(reloads,1);assert.deepEqual(await invoke('request','status'),{viewportUnavailable:'offline'});assert.equal(store.read().api,'Vulkan');assert.equal((await invoke('project','current')).project.id,project.id);assert.equal((await invoke('connect')).graphicsApi,'Vulkan');assert.equal((await invoke('graphics','get')).active,'Vulkan');
+  assert.deepEqual((await invoke('environment','get')).value,hdri);
+  assert.deepEqual(packets.filter(entry=>entry.m==='environment').at(-1).p,hdri);
   assert.deepEqual(await invoke('graphics','apply','Vulkan'),{restart:false});assert.equal(reloads,1);
   await invoke('graphics','apply','OpenGL');await invoke('connect');await invoke('graphics','apply','Vulkan');failFrame=true;const recovered=await invoke('connect');assert.equal(recovered.graphicsApi,'OpenGL');assert.match(recovered.graphicsWarning,/first frame device lost/);assert.equal(store.read().api,'OpenGL');assert.equal(live,1);assert.deepEqual(launches.slice(-2),['Vulkan','OpenGL']);
   holdStatus=Promise.reject(new Error('native status failed'));await assert.rejects(invoke('request','status'),/native status failed/);holdStatus=null;

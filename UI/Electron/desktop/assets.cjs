@@ -71,17 +71,20 @@ class Assets {
       if(command==='importTexture'||command==='reimportTexture'){
         // The renderer cannot supply a source path; only a trusted file picker can.
         const reimport=command==='reimportTexture';
+        const hdri=args.hdri===true;
         if(args.source!==undefined||typeof (reimport?args.id:args.folder)!=='string'||
+           (args.hdri!==undefined&&(reimport||!hdri))||
            (args.linear!==undefined&&typeof args.linear!=='boolean'))throw new Error('Invalid texture import');
         const picked=await this.dialog.showOpenDialog(this.win,{
-          title:reimport?'Reimport Texture':'Import Textures',
-          properties:reimport?['openFile']:['openFile','multiSelections'],
-          filters:[{name:'Images',extensions:['png','jpg','jpeg','bmp','tga','dds','hdr']}],
+          title:hdri?'Import HDRI':reimport?'Reimport Texture':'Import Textures',
+          properties:reimport||hdri?['openFile']:['openFile','multiSelections'],
+          filters:hdri?[{name:'Radiance HDR',extensions:['hdr']}]:[{name:'Images',extensions:['png','jpg','jpeg','bmp','tga','dds','hdr']}],
         });
         if(picked.canceled||picked.filePaths.length===0)return null;
-        if(picked.filePaths.length>(reimport?1:32))throw new Error('Select up to 32 textures per import');
+        if(picked.filePaths.length>(reimport||hdri?1:32))throw new Error('Too many textures selected');
         const options=reimport?{id:args.id}:{folder:args.folder};
         if(args.linear!==undefined)options.linear=args.linear;
+        if(hdri)options.hdri=true;
         if(picked.filePaths.length===1){
           const listing=await this.native(command,{...options,source:path.resolve(picked.filePaths[0])});
           this.cache.clear();return listing;

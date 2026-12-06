@@ -19,7 +19,7 @@
 
 Stratum Engine is a Windows x64 game engine built around a small Core and versioned native modules. Use Stratum Editor to build levels with editable brushes, place objects, and author native MaterialX materials. You can preview materials in OpenGL or Vulkan and apply them to objects or individual brush faces.
 
-The [MaterialX Editor guide](docs/MATERIAL_TEXTURES.md) shows how to create a material, connect separate maps, and work with a packed texture. The [material system roadmap](docs/MATERIAL_SYSTEM_PROGRESS.md) tracks support for rendering and authoring features.
+The [MaterialX Editor guide](docs/MATERIAL_TEXTURES.md) shows how to create a material, connect texture maps, and light a project with an HDRI. The [material system roadmap](docs/MATERIAL_SYSTEM_PROGRESS.md) tracks support for rendering and authoring features. **Help → About Stratum** lists the third-party libraries and their licenses.
 
 ## Quick start
 

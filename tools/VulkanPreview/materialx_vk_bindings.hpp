@@ -79,10 +79,10 @@ inline std::vector<uint8_t> uniformBytes(const SpvReflectBlockVariable& block,co
         else if(key=="u_viewProjectionMatrix")packMatrix(bytes,m,clipCorrection()*draw.vp);
         else if(key=="u_worldInverseTransposeMatrix"){const auto normal=TryNormalMatrix(draw.model);check(bool(normal),"MaterialX singular model");packMatrix(bytes,m,FromLinear(*normal));}
         else if(key=="u_viewPosition"){const float v[]{draw.eye.x,draw.eye.y,draw.eye.z};check(m.size>=12,"MaterialX view position layout");put(bytes,m.offset,v,sizeof(v));}
-        else if(key=="u_envMatrix")packMatrix(bytes,m,Mat4::Identity());
-        else if(key=="u_envRadianceMips")putValue(bytes,m.offset,int32_t{stratum::mxenv::mips});
-        else if(key=="u_envRadianceSamples")putValue(bytes,m.offset,int32_t{stratum::mxenv::samples});
-        else if(key=="u_envLightIntensity")putValue(bytes,m.offset,stratum::mxenv::intensity);
+        else if(key=="u_envMatrix")packMatrix(bytes,m,stratum::mxenv::matrix(draw.environment));
+        else if(key=="u_envRadianceMips")putValue(bytes,m.offset,static_cast<int32_t>(draw.environment.radiance_mips));
+        else if(key=="u_envRadianceSamples")putValue(bytes,m.offset,static_cast<int32_t>(draw.environment.samples));
+        else if(key=="u_envLightIntensity")putValue(bytes,m.offset,draw.environment.intensity);
         else if(key=="u_refractionTwoSided")putValue(bytes,m.offset,int32_t{0});
         else if(key=="u_numActiveLightSources"){check(m.size>=4,"MaterialX active light layout");putValue(bytes,m.offset,int32_t{1});}
         else if(key=="u_lightData"){

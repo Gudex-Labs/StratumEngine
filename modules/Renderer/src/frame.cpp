@@ -1,5 +1,6 @@
 #include "device.hpp"
 #include <stratum/editor_grid_policy.hpp>
+#include <stratum/materialx_environment.hpp>
 
 #include <algorithm>
 
@@ -134,7 +135,10 @@ StratumResult Device::draw(const StratumDraw* d) {
 }
 StratumResult Device::mx_draw(const StratumMxDraw* packet) {
     if(!active_)return STRATUM_WRONG_STATE;
-    if(!packet||packet->base.size!=sizeof(StratumMxDraw)||packet->base.mode!=STRATUM_LIT||packet->base.texture||packet->texture_count>STRATUM_MX_TEXTURE_LIMIT)return STRATUM_INVALID;
+    if(!packet||(packet->base.size!=sizeof(StratumMxDraw)&&packet->base.size!=offsetof(StratumMxDraw,environment))||
+        packet->base.mode!=STRATUM_LIT||packet->base.texture||packet->texture_count>STRATUM_MX_TEXTURE_LIMIT)return STRATUM_INVALID;
+    const auto env=packet->base.size==sizeof(StratumMxDraw)&&packet->environment.samples?packet->environment:stratum::mxenv::defaults;
+    if(!stratum::mxenv::valid(env))return STRATUM_INVALID;
     const auto& d=packet->base;const auto* mesh=meshes_.get(d.mesh);const auto* program=programs_.get(d.program);
     if(!mesh||!program||!mesh->materialx||!program->materialx||program->mx_texture_count!=packet->texture_count)return STRATUM_INVALID;
     std::array<GLuint,STRATUM_MX_TEXTURE_LIMIT> textureNames{};
@@ -152,6 +156,11 @@ StratumResult Device::mx_draw(const StratumMxDraw* packet) {
     gl_.ProgramUniform1i(p,program->mx_light_count,1);gl_.ProgramUniform1i(p,program->mx_light_type,1);
     gl_.ProgramUniform3fv(p,program->mx_light_direction,1,direction);gl_.ProgramUniform3fv(p,program->mx_light_color,1,white);
     gl_.ProgramUniform1f(p,program->mx_light_intensity,2.f);
+    const auto envMatrix=stratum::mxenv::matrix(env);
+    gl_.ProgramUniformMatrix4fv(p,program->mx_env_matrix,1,GL_FALSE,envMatrix.data());
+    gl_.ProgramUniform1i(p,program->mx_env_mips,static_cast<GLint>(env.radiance_mips));
+    gl_.ProgramUniform1i(p,program->mx_env_samples,static_cast<GLint>(env.samples));
+    gl_.ProgramUniform1f(p,program->mx_env_intensity,env.intensity);
     for(uint32_t i=0;i<packet->texture_count;++i)gl_.BindTextureUnit(i,textureNames[i]);
     gl_.BindVertexArray(mesh->vao.id);gl_.Enable(GL_CULL_FACE);gl_.DepthMask(GL_TRUE);
     gl_.FrontFace(Determinant(LinearPart(model))<0?GL_CW:GL_CCW);gl_.PolygonMode(GL_FRONT_AND_BACK,GL_FILL);

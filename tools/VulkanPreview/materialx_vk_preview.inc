@@ -166,6 +166,7 @@ void updateSceneMxUniforms(MxSceneInstance& instance,const MxSceneDraw& packet){
     // externalFrame updates the camera even when the geometry submission is cached.
     // Pass a lightweight view instead of copying all captured geometry each frame.
     MxCapture pose;pose.model=packet.draw.model;pose.vp=batch_.vp;pose.eye=batch_.cameraEye;pose.light=batch_.sun;
+    pose.environment=packet.draw.environment;
     const auto& vk=packet.report->at("vulkan");
     for(size_t i=0;i<instance.uniforms.size();++i){auto& buffer=instance.uniforms[i];if(!buffer.handle)continue;
         const auto& b=instance.program->bindings[i];const auto& stage=vk.at(b.stage==VK_SHADER_STAGE_VERTEX_BIT?"vertexInterface":"fragmentInterface");

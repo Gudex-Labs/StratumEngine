@@ -44,6 +44,10 @@ public:
     }
     void shutdown()noexcept{scene_.reset();gpu_.reset();if(child_&&IsWindow(child_))DestroyWindow(child_);child_=nullptr;UnregisterClassW(className,GetModuleHandleW(nullptr));}
     void invalidate()noexcept{invalid_=true;}
+    void setEnvironment(const std::string& texture,float intensity,float yaw,uint32_t samples){
+        if(scene_)scene_->setEnvironment(texture,intensity,yaw,samples);
+        invalidate();
+    }
     void resize(uint32_t,uint32_t)override{} // GPU queries actual physical client on each present.
     void setVsync(bool enabled)override{gpu_->externalVsync(enabled);}
     void swap()override{for(int i=0;i<3;++i)if(gpu_->frame()){if(gpu_->errors())throw std::runtime_error("Vulkan validation error in viewport");return;}throw std::runtime_error("Vulkan could not present current HWND frame");}

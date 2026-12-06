@@ -53,4 +53,4 @@ class ProjectStore{
   openRecent(file){if(typeof file!=='string'||!this.entries().some(x=>key(x.path)===key(file)))throw new Error('Project is not in recent history. Use Browse.');return readProject(file);}
   remove(file){if(typeof file!=='string')throw new Error('Invalid recent project.');const entries=this.entries();if(!entries.some(x=>key(x.path)===key(file)))return;writeJson(this.file,entries.filter(x=>key(x.path)!==key(file)));}
 }
-module.exports={createProject,readProject,updateProject,projectName,validateManifest,ProjectStore,FOLDERS};
+module.exports={createProject,readProject,updateProject,projectName,validateManifest,ProjectStore,FOLDERS,readJson,writeJson};

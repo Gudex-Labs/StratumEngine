@@ -31,4 +31,8 @@ typedef struct StratumDemoMxPreviewFunctions {
     StratumResult (STRATUM_CALL *render)(void*,uint32_t primitive,const char* report,uint32_t bytes,
         const StratumDemoMaterialView*,uint64_t tag,StratumRenderHandle*,uint32_t* compiled);
 } StratumDemoMxPreviewFunctions;
+#define STRATUM_DEMO_ENVIRONMENT_ID "stratum.render.demo.environment"
+typedef struct StratumDemoEnvironmentFunctions {
+    StratumResult (STRATUM_CALL *set)(void*,const char* texture_id,float intensity,float yaw_degrees,uint32_t samples);
+} StratumDemoEnvironmentFunctions;
 #endif

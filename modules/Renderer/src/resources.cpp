@@ -177,11 +177,8 @@ StratumResult Device::mx_program(const StratumMxProgramDesc* d,StratumRenderHand
     if(p.vp<0||p.model<0)throw std::invalid_argument("MaterialX world/camera contract missing");
     for(uint32_t i=0;i<d->texture_count;++i){const auto at=loc(names[i].c_str());if(at>=0)gl_.ProgramUniform1i(id,at,static_cast<GLint>(i));}
     // MaterialX FIS environment uniforms, shared with the Vulkan reflection path.
-    const auto envMatrix=stratum::math::Mat4::Identity();
-    gl_.ProgramUniformMatrix4fv(id,loc("u_envMatrix"),1,GL_FALSE,envMatrix.data());
-    gl_.ProgramUniform1i(id,loc("u_envRadianceMips"),stratum::mxenv::mips);
-    gl_.ProgramUniform1i(id,loc("u_envRadianceSamples"),stratum::mxenv::samples);
-    gl_.ProgramUniform1f(id,loc("u_envLightIntensity"),stratum::mxenv::intensity);
+    p.mx_env_matrix=loc("u_envMatrix");p.mx_env_mips=loc("u_envRadianceMips");
+    p.mx_env_samples=loc("u_envRadianceSamples");p.mx_env_intensity=loc("u_envLightIntensity");
     gl_.ProgramUniform1i(id,loc("u_refractionTwoSided"),0);
     p.materialx=true;p.mx_texture_count=d->texture_count;
     if(!check("Link MaterialX ShaderGen program"))return STRATUM_FAILED;

@@ -1,6 +1,7 @@
 #include "primitives.hpp"
 #include "preview_materials.hpp"
 #include "external_texture_cache.hpp"
+#include "hdri.hpp"
 #include <stratum/core/module_sdk.hpp>
 #include <stratum/render_demo.h>
 #include <stratum/render_demo_inspect.h>
@@ -67,6 +68,8 @@ struct Demo {
     uint64_t textureRevision{},materialRevision{};
     std::map<std::string,std::optional<StratumMaterialValue>> linkedMaterials;
     ExternalTextureCache externalTextures;
+    StratumMxEnvironment environment=stratum::mxenv::defaults;
+    std::string hdriId,unavailableHdri;
     std::set<std::string> textureCapacityWarnings;
     StratumRenderHandle missingTexture{};
     std::array<StratumRenderHandle,4> mxMeshes{};
@@ -203,6 +206,9 @@ struct ExternalTextures {
     const StratumTextureImageFunctions* dataApi{};
     StratumService settingsService{sizeof(settingsService)};
     const StratumTextureSettingsFunctions* settingsApi{};
+    StratumMxEnvironment environment=stratum::mxenv::defaults;
+    std::string hdriRadiance,hdriIrradiance;
+    bool environmentPrepared{};
     ExternalTextures(Demo& d,const StratumGraphicsFunctions& graphics,void* context):self(d),r(graphics),ctx(context){
         if(d.host->query_service(d.host->context,STRATUM_TEXTURE_ASSET_ID,1,&service)==STRATUM_OK&&service.functions_size==sizeof(StratumTextureAssetFunctions))api=static_cast<const StratumTextureAssetFunctions*>(service.functions);
         if(d.host->query_service(d.host->context,STRATUM_TEXTURE_ASSET_ID,STRATUM_TEXTURE_IMAGE_VERSION,&images)==STRATUM_OK&&images.functions_size==sizeof(StratumTextureImageFunctions))imageApi=static_cast<const StratumTextureImageFunctions*>(images.functions);
@@ -218,7 +224,7 @@ struct ExternalTextures {
                 if(it->second.handle)(void)r.destroy(ctx,it->second.handle);
                 d.externalTextures.bytes-=it->second.bytes;it=d.externalTextures.entries.erase(it);
             }
-            d.textureCapacityWarnings.clear();d.textureRevision=revision;
+            d.textureCapacityWarnings.clear();d.unavailableHdri.clear();d.textureRevision=revision;
         }
     }
     StratumRenderHandle fallback(){
@@ -233,9 +239,59 @@ struct ExternalTextures {
         if(self.textureCapacityWarnings.size()<128&&self.textureCapacityWarnings.insert(id).second)stratum::sdk::log(self.host,STRATUM_WARN,"Imported texture budget exhausted; using diagnostic checkerboard for this submission");
         return fallback();
     }
+    void uploadEnvironment(const std::string& key,uint32_t w,uint32_t h,const std::vector<uint16_t>& data,bool mipmaps){
+        if(self.externalTextures.find(key))return;
+        const uint64_t bytes=data.size()*sizeof(uint16_t);
+        const uint64_t budget=mipmaps?bytes*2:bytes;
+        if(!makeRoom(budget))throw std::runtime_error("HDRI texture budget exhausted");
+        const StratumTextureDescEx desc{{sizeof(desc),w,h,w*8,STRATUM_RGBA16F,1,1,mipmaps,bytes,
+            reinterpret_cast<const uint8_t*>(data.data())},2,1,0,1};
+        StratumRenderHandle handle{};
+        require(r.texture(ctx,&desc.base,&handle),"Upload HDRI environment");
+        try{self.externalTextures.insert(key,handle,budget,mipmaps?std::bit_width(w):1u);}catch(...){(void)r.destroy(ctx,handle);throw;}
+    }
+    void prepareEnvironment(){
+        if(environmentPrepared)return;
+        environmentPrepared=true;
+        environment=self.environment;
+        const auto& id=self.hdriId;
+        if(id.empty()||self.unavailableHdri==id)return;
+        const auto radiance="@stratum/hdri-radiance/"+id,irradiance="@stratum/hdri-irradiance/"+id;
+        used.insert(radiance);used.insert(irradiance);
+        auto* radianceEntry=self.externalTextures.find(radiance);
+        if(!radianceEntry||!self.externalTextures.find(irradiance)){
+            std::optional<HdriMaps> maps;
+            const auto decode=[](void* out,const StratumTextureImage* image) noexcept -> StratumResult {
+                try{if(!image)return STRATUM_INVALID;static_cast<std::optional<HdriMaps>*>(out)->emplace(bakeHdri(*image));return STRATUM_OK;}
+                catch(...){return STRATUM_INVALID;}
+            };
+            StratumService source{sizeof(source)};
+            const auto query=self.host->query_service(self.host->context,STRATUM_TEXTURE_ASSET_ID,STRATUM_TEXTURE_HDRI_VERSION,&source);
+            const auto* hdrApi=query==STRATUM_OK&&source.functions_size==sizeof(StratumTextureImageFunctions)?
+                static_cast<const StratumTextureImageFunctions*>(source.functions):nullptr;
+            if(!hdrApi||hdrApi->get(source.context,id.c_str(),decode,&maps)!=STRATUM_OK||!maps){
+                self.unavailableHdri=id;
+                stratum::sdk::log(self.host,STRATUM_WARN,"HDRI unavailable. Using Studio lighting until the HDR texture is restored.");
+                return;
+            }
+            try{
+                uploadEnvironment(radiance,maps->width,maps->height,maps->radiance,true);
+                uploadEnvironment(irradiance,stratum::mxenv::width,stratum::mxenv::height,maps->irradiance,false);
+            }catch(const std::exception& ex){
+                if(self.textureCapacityWarnings.insert(id).second)stratum::sdk::log(self.host,STRATUM_WARN,ex.what());
+                return;
+            }
+        }
+        hdriRadiance=radiance;hdriIrradiance=irradiance;
+        environment.latlong=1;
+        environment.radiance_mips=self.externalTextures.find(radiance)->mipCount;
+    }
     StratumRenderHandle get(const std::string& id,bool linearData=false){
         if(id.empty())return 0;
         if(id==stratum::mxenv::radianceId||id==stratum::mxenv::irradianceId){
+            prepareEnvironment();
+            const auto& hdri=id==stratum::mxenv::radianceId?hdriRadiance:hdriIrradiance;
+            if(!hdri.empty())return self.externalTextures.find(hdri)->handle;
             used.insert(id);
             if(auto* entry=self.externalTextures.find(id))return entry->handle;
             constexpr uint64_t bytes=uint64_t(stratum::mxenv::width)*stratum::mxenv::height*8*2;
@@ -380,7 +436,7 @@ struct SceneMaterialX {
         result={};result.base=base;result.base.size=sizeof(result);result.base.mesh=mesh;result.base.program=p.program;result.base.texture=0;
         result.texture_count=static_cast<uint32_t>(p.textures.size());
         try{for(size_t i=0;i<p.textures.size();++i){const auto& texture=p.textures[i];result.textures[i]=external.get(texture.id,texture.linearData);if(!result.textures[i]||result.textures[i]==d.missingTexture)throw std::runtime_error("Texture unavailable or over budget");}}
-        catch(const std::exception& ex){warn(id,ex.what());return false;}return true;
+        catch(const std::exception& ex){warn(id,ex.what());return false;}result.environment=external.environment;return true;
     }
     StratumRenderHandle primitive(uint32_t shape){if(!mx||shape<STRATUM_WORLD_CUBE||shape>STRATUM_WORLD_PLANE)return 0;auto& mesh=d.mxMeshes.at(shape);if(!mesh)mesh=upload_mx_preview(r,ctx,*mx,graphics.context,shape);return mesh;}
     StratumRenderHandle surface(SurfaceDraw& item){
@@ -750,6 +806,7 @@ StratumResult STRATUM_CALL mx_preview(void* ptr,uint32_t primitive,const char* r
         StratumMxDraw draw{};draw.base.size=sizeof(draw);draw.base.mode=STRATUM_LIT;draw.base.mesh=self.mxMeshes.at(primitive);draw.base.program=self.mxProgram;
         ExternalTextures external(self,r,service.context);draw.texture_count=static_cast<uint32_t>(source.textures.size());
         for(size_t i=0;i<source.textures.size();++i){const auto& texture=source.textures[i];draw.textures[i]=external.get(texture.id,texture.linearData);if(!draw.textures[i]||draw.textures[i]==self.missingTexture)throw std::runtime_error("MaterialX texture unavailable or over budget");}
+        draw.environment=external.environment;
         Vec3 eye{-190,-235,185},look{},light{-.4f,-.32f,1.f};float background=.03f;
         if(camera){const float y=DegreesToRadians(camera->yaw),p=DegreesToRadians(camera->pitch),l=DegreesToRadians(camera->light_yaw);
             const Vec3 radial{std::cos(p)*std::cos(y),std::cos(p)*std::sin(y),std::sin(p)},right{-std::sin(y),std::cos(y),0},up{-std::sin(p)*std::cos(y),-std::sin(p)*std::sin(y),std::cos(p)};
@@ -776,6 +833,20 @@ StratumResult STRATUM_CALL mx_preview(void* ptr,uint32_t primitive,const char* r
     });
 }
 constexpr StratumDemoMxPreviewFunctions mx_preview_api{mx_preview};
+StratumResult STRATUM_CALL set_environment(void* ptr,const char* id,float intensity,float yaw,uint32_t samples) noexcept {
+    auto& self=*static_cast<Demo*>(ptr);
+    return guard(self.host,[&]() -> StratumResult {
+        if(self.thread!=std::this_thread::get_id())return STRATUM_WRONG_STATE;
+        const StratumMxEnvironment config{intensity,yaw,samples,stratum::mxenv::mips,0};
+        if(!id||!stratum::mxenv::valid(config))return STRATUM_INVALID;
+        std::string next(id);
+        if(next.size()>128)return STRATUM_INVALID;
+        if(self.hdriId!=next){self.hdriId=std::move(next);self.unavailableHdri.clear();}
+        self.environment=config;
+        return STRATUM_OK;
+    });
+}
+constexpr StratumDemoEnvironmentFunctions environment_api{set_environment};
 constexpr StratumDemoMaterialViewFunctions material_view_api{material_view};
 constexpr StratumDemoPreviewFunctions preview_api{preview};
 constexpr StratumDemoMaterialPreviewFunctions material_preview_api{material_preview};
@@ -831,7 +902,10 @@ StratumResult init(void* ptr) noexcept {
         const auto materialViewRegistered=self.host->register_service(self.host->context,STRATUM_DEMO_MATERIAL_VIEW_ID,&material_view_service,&token);
         if(materialViewRegistered!=STRATUM_OK)return materialViewRegistered;
         const StratumService mx{sizeof(mx),1,&mx_preview_api,&self,sizeof(mx_preview_api)};
-        return self.host->register_service(self.host->context,STRATUM_DEMO_MX_PREVIEW_ID,&mx,&token);
+        const auto mxRegistered=self.host->register_service(self.host->context,STRATUM_DEMO_MX_PREVIEW_ID,&mx,&token);
+        if(mxRegistered!=STRATUM_OK)return mxRegistered;
+        const StratumService environment{sizeof(environment),1,&environment_api,&self,sizeof(environment_api)};
+        return self.host->register_service(self.host->context,STRATUM_DEMO_ENVIRONMENT_ID,&environment,&token);
     });
 }
 StratumResult start(void*) noexcept {return STRATUM_OK;}

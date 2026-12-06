@@ -9,7 +9,7 @@
 | Hotfix 01 · Manual Material Editor | Автоматическая проверка интерфейса прошла на OpenGL и Vulkan. Тест меняет карты на вкладке Surface, задаёт силу normal map, сохраняет файл и сравнивает пиксели Preview. |
 | MX.05 · Professional Node Editor | Готов к приёмке. Визуальный граф редактирует тот же `.mtlx` с типами и значениями из MaterialX NodeDefs. [Инструкция для художника](MATERIAL_TEXTURES.md). |
 | MX.06 · Content Browser & World | Готов к приёмке. Материал можно создать прямо из цветовой текстуры и назначить нескольким мешам одной командой. MaterialX Editor и Texture Editor открываются как отдельные окна. Черновик можно проверить в Preview до сохранения. |
-| MX.04a.2 · HDRI Settings | Предстоит добавить выбор HDRI и настройки окружения. |
+| MX.04a.2 · HDRI Settings | В **Window → Environment Lighting** можно выбрать студийный свет или HDRI проекта, задать яркость, поворот и качество отражений. Настройки действуют во вьюпорте и в окне MaterialX на OpenGL и Vulkan. |
 | MX.04b · CSM Shadows | Предстоит подключить приём каскадных теней в шейдерах MaterialX. |
 | MX.04c · Transparency | Предстоит добавить режимы прозрачности MaterialX. |
 | MX.07 · Instances, Functions & Async Compilation | Именованные параметры доступны в самом материале. Экземпляры, общие функции и фоновая компиляция остаются в плане. |

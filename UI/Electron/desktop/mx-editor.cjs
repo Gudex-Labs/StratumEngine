@@ -7,6 +7,7 @@ class MxEditorWindow {
   this.catalogPages=new WeakMap();
  }
  get active(){return !!this.window&&!this.window.isDestroyed();}
+ environmentChanged(){if(this.active&&!this.window.webContents.isDestroyed())this.window.webContents.send('stratum:environment-changed');}
  async open(args){
   if(this.active){
    if(this.window.isMinimized())this.window.restore();

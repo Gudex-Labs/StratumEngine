@@ -394,6 +394,9 @@ Json Registry::operation(std::string_view command,const Json& args) {
         }
         guard.chain(target.parent_path());
         auto image=decode_texture(source,linear);
+        const bool hdri=!reimport&&args.value("hdri",false);
+        if(hdri)need(image.info.format==STRATUM_TEXTURE_LINEAR_RGBA16F&&image.info.width==2u*image.info.height,
+                     "Choose a 2:1 latitude-longitude HDR image");
         image.info.settings=settings;
         // Preserve authoring settings on reimport; keep the v2 format for default imports.
         std::vector<uint8_t> header;
@@ -409,7 +412,11 @@ Json Registry::operation(std::string_view command,const Json& args) {
         if(!ok){DeleteFileW(temp.c_str());SetLastError(error);win_error("Write texture");}
         const auto flags=MOVEFILE_WRITE_THROUGH|(reimport?MOVEFILE_REPLACE_EXISTING:0);
         if(!MoveFileExW(temp.c_str(),target.c_str(),flags)){const auto e=GetLastError();DeleteFileW(temp.c_str());SetLastError(e);win_error("Publish texture (asset may already exist)");}
-        return scan(true);
+        auto items=scan(true);
+        if(!hdri)return items;
+        const auto resource=records_.find(utf8(target.lexically_relative(content_)));
+        need(resource!=records_.end(),"Imported HDRI was not registered");
+        return {{"id",resource->second.id},{"items",std::move(items)}};
     }
     if(command=="mkdir"||command=="primitive"||command=="brush") {
         valid_name(name);
@@ -507,7 +514,7 @@ StratumResult Registry::texture(const char* raw,StratumTextureReply cb,void* use
         return out.callback(out.user,pixels.data(),static_cast<uint32_t>(pixels.size()));
     },&reply);
 }
-StratumResult Registry::image(const char* raw,StratumTextureImageReply cb,void* user,bool linearData){
+StratumResult Registry::image(const char* raw,StratumTextureImageReply cb,void* user,uint32_t version){
     if(!raw||!cb)return STRATUM_INVALID;
     const std::string id(raw);
     if(!materials::valid_texture_id(id)||id.empty()||!id.starts_with(project_+":"))return STRATUM_NOT_FOUND;
@@ -517,16 +524,20 @@ StratumResult Registry::image(const char* raw,StratumTextureImageReply cb,void* 
                                            static_cast<uint32_t>(image.pixels.size()),image.pixels.data()};
             return cb(user,&view);
         };
-        const auto key=std::pair{id,linearData};
+        const auto key=std::pair{id,version};
         auto it=textureCache_.find(key);
         if(it==textureCache_.end()){
             const auto asset=resolve({{"id",id}});if(asset.at("kind")!="texture")return STRATUM_NOT_FOUND;
             const auto file=wide(asset.at("absolute").get<std::string>());Guard guard;guard.chain(file.parent_path());
             const auto a=attributes(file);need(a!=INVALID_FILE_ATTRIBUTES&&!(a&FILE_ATTRIBUTE_DIRECTORY),"Missing texture");
             auto image=read_texture(file);
-            if(linearData&&image.info.format==STRATUM_TEXTURE_SRGBA8)
-                image.info.format=STRATUM_TEXTURE_LINEAR_RGBA8;
-            image=prepare_texture(std::move(image));
+            if(version==STRATUM_TEXTURE_HDRI_VERSION){
+                if(image.info.format!=STRATUM_TEXTURE_LINEAR_RGBA16F)return STRATUM_INVALID;
+            }else{
+                if(version==STRATUM_TEXTURE_DATA_VERSION&&image.info.format==STRATUM_TEXTURE_SRGBA8)
+                    image.info.format=STRATUM_TEXTURE_LINEAR_RGBA8;
+                image=prepare_texture(std::move(image));
+            }
             constexpr size_t budget=64u*1024*1024;
             const auto bytes=image.pixels.size();
             if(bytes>budget)return send(image);

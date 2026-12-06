@@ -26,6 +26,10 @@
       "version": 3
     },
     {
+      "id": "stratum.assets.texture",
+      "version": 4
+    },
+    {
       "id": "stratum.assets.material",
       "version": 1
     },
