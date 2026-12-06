@@ -13,6 +13,14 @@ The viewport's Sky control still governs the visible background. Stratum uses St
 
 Enable **Preview Lighting** and select a shadow resolution in the viewport to see the scene's directional light cast shadows on MaterialX surfaces. HDRI lighting, reflections, and emission remain visible in shaded areas.
 
+## Cutouts and transparent surfaces
+
+Open **Surface → Rendering** in MaterialX Editor. Choose **Masked** for a fence, foliage, or other cutout. Feed a grayscale image into **Opacity** and set **Opacity Cutoff**. If the mask is stored in an image's alpha channel, use a Color4 Image and connect its alpha through Separate and Float-to-Color3 Convert nodes. Surviving pixels write depth and cast shadows with the same cutoff.
+
+Choose **Translucent** to see through a surface or **Additive** for effects that brighten what is behind them. Both participate in depth testing and draw from back to front after opaque geometry. Turn on **Two Sided** for cards or other surfaces that should be visible from either side. The **Automatic** mode uses translucency when the graph supplies opacity.
+
+The MaterialX viewport and preview use these settings on OpenGL and Vulkan. Blended surfaces are sorted by draw center, so intersecting transparent geometry can still show ordering artifacts. Optical transmission and refraction require separate render passes.
+
 ## Build a graph
 
 - Use **Add Node** and choose **Image Texture**. Select a project image on the node. Choose **Color (RGB)** for a diffuse map, **Color + Alpha (RGBA)** to separate channels, **Grayscale data** for a scalar map, or **Normal or vector data** for a normal map.

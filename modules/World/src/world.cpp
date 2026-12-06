@@ -228,7 +228,7 @@ void World::rebuild_brushes() {
     std::map<std::pair<uint32_t,uint32_t>,Json> overrides;
     for(const auto node:nodes)for(const auto& item:entities_.at(node.id).components.at("brush").value("surfaces",Json::array()))
         overrides.emplace(std::pair{node.id,item.at("face").get<uint32_t>()},item.at("surface"));
-    std::map<std::tuple<std::array<float,5>,std::string,std::string>,size_t> byMaterial;
+    std::map<std::tuple<std::array<float,5>,std::string,std::string,uint64_t>,size_t> byMaterial;
     for(auto& [_,solid]:groups) {
         std::vector<brush::FaceSpan> spans;
         const auto part=brush::tessellate(solid,overrides.empty()?nullptr:&spans);
@@ -249,9 +249,12 @@ void World::rebuild_brushes() {
                 repeat=value.at("repeat").get<std::array<float,2>>();shift=value.at("offset").get<std::array<float,2>>();
                 angle=DegreesToRadians(value.at("rotation").get<float>());texture=value.value("texture",std::string{});materialAsset=value.value("materialAsset",std::string{});
             }
-            const std::tuple surfaceKey{std::array<float,5>{static_cast<float>(preset),tint[0],tint[1],tint[2],tint[3]},texture,materialAsset};
+            // Preserve linked brush ownership so blended faces from separate
+            // objects can be ordered independently by the renderer.
+            const std::tuple surfaceKey{std::array<float,5>{static_cast<float>(preset),tint[0],tint[1],tint[2],tint[3]},texture,materialAsset,
+                materialAsset.empty()?uint64_t{0}:polygon.owner};
             auto [it,inserted]=byMaterial.try_emplace(surfaceKey,batches->size());
-            if(inserted){check(batches->size()<128,"Brush surface material batch budget exceeded");batches->push_back({{},preset,tint,texture,materialAsset});}
+            if(inserted){check(batches->size()<512,"Brush surface material batch budget exceeded");batches->push_back({{},preset,tint,texture,materialAsset});}
             auto& batch=batches->at(it->second).mesh;
             const auto base=static_cast<uint32_t>(batch.vertices.size());
             const auto cs=std::cos(angle),sn=std::sin(angle);

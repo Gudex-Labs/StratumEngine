@@ -579,12 +579,32 @@ class Preview {
         if(timestamps_){vkCmdResetQueryPool(cmd_,timestamps_,0,2);vkCmdWriteTimestamp(cmd_,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,timestamps_,0);}
         lastShadowDraws_=0;const unsigned side=std::max(shadowSize_,1u);VkViewport sv{0,0,float(side),float(side),0,1};VkRect2D ss{{0,0},{side,side}};VkClearValue sd{};sd.depthStencil={1,0};
         VkDeviceSize zero=0;
-        for(unsigned c=0;c<3;++c){auto sr=vkinfo<VkRenderPassBeginInfo>(VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO);sr.renderPass=shadowPass_;sr.framebuffer=shadowFrames_[c];sr.renderArea=ss;sr.clearValueCount=1;sr.pClearValues=&sd;vkCmdBeginRenderPass(cmd_,&sr,VK_SUBPASS_CONTENTS_INLINE);if(shadowSize_&&indexCount_){vkCmdBindPipeline(cmd_,VK_PIPELINE_BIND_POINT_GRAPHICS,shadowPipeline_);vkCmdSetViewport(cmd_,0,1,&sv);vkCmdSetScissor(cmd_,0,1,&ss);vkCmdPushConstants(cmd_,shadowLayout_,VK_SHADER_STAGE_VERTEX_BIT,0,64,lighting.lightVp[c].data());vkCmdBindVertexBuffers(cmd_,0,1,&vertices_.handle,&zero);vkCmdBindIndexBuffer(cmd_,indices_.handle,0,VK_INDEX_TYPE_UINT32);vkCmdDrawIndexed(cmd_,indexCount_,1,0,0,0);++lastShadowDraws_;}vkCmdEndRenderPass(cmd_);}
+        for(unsigned c=0;c<3;++c){
+            auto sr=vkinfo<VkRenderPassBeginInfo>(VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO);sr.renderPass=shadowPass_;sr.framebuffer=shadowFrames_[c];sr.renderArea=ss;sr.clearValueCount=1;sr.pClearValues=&sd;
+            vkCmdBeginRenderPass(cmd_,&sr,VK_SUBPASS_CONTENTS_INLINE);
+            if(shadowSize_&&indexCount_){
+                vkCmdSetViewport(cmd_,0,1,&sv);vkCmdSetScissor(cmd_,0,1,&ss);
+                vkCmdBindPipeline(cmd_,VK_PIPELINE_BIND_POINT_GRAPHICS,shadowPipeline_);
+                vkCmdPushConstants(cmd_,shadowLayout_,VK_SHADER_STAGE_VERTEX_BIT,0,64,lighting.lightVp[c].data());
+                vkCmdBindVertexBuffers(cmd_,0,1,&vertices_.handle,&zero);vkCmdBindIndexBuffer(cmd_,indices_.handle,0,VK_INDEX_TYPE_UINT32);
+                const bool split=std::ranges::any_of(batch_.mxDraws,[](const auto& packet){return packet.draw.render.blend!=STRATUM_MX_OPAQUE;});
+                if(!split){vkCmdDrawIndexed(cmd_,indexCount_,1,0,0,0);++lastShadowDraws_;}
+                else{
+                    for(const auto& range:batch_.ranges){
+                        if(range.mxDraw>=0&&batch_.mxDraws[range.mxDraw].draw.render.blend!=STRATUM_MX_OPAQUE)continue;
+                        vkCmdDrawIndexed(cmd_,range.count,1,range.first,0,0);++lastShadowDraws_;
+                    }
+#ifdef STRATUM_VULKAN_EDITOR
+                    for(size_t i=0;i<batch_.mxDraws.size();++i)
+                        if(batch_.mxDraws[i].draw.render.blend==STRATUM_MX_MASKED&&recordSceneMx(static_cast<int32_t>(i),&lighting.lightVp[c]))
+                            ++lastShadowDraws_;
+#endif
+                }
+            }
+            vkCmdEndRenderPass(cmd_);
+        }
         std::array<VkClearValue,2> clear{};std::copy_n(batch_.clear,4,clear[0].color.float32);clear[1].depthStencil={1,0};auto rp=vkinfo<VkRenderPassBeginInfo>(VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO);rp.renderPass=pass_;rp.framebuffer=sceneFramebuffer_;rp.renderArea={{0,0},sceneExtent_};rp.clearValueCount=static_cast<uint32_t>(clear.size());rp.pClearValues=clear.data();vkCmdBeginRenderPass(cmd_,&rp,VK_SUBPASS_CONTENTS_INLINE);
         vkCmdBindPipeline(cmd_,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline_);VkViewport viewport{0,0,float(sceneExtent_.width),float(sceneExtent_.height),0,1};VkRect2D scissor{{0,0},sceneExtent_};vkCmdSetViewport(cmd_,0,1,&viewport);vkCmdSetScissor(cmd_,0,1,&scissor);
-#ifdef STRATUM_VULKAN_EDITOR
-        if(mxRendering_){recordMx();vkCmdBindPipeline(cmd_,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline_);}
-#endif
         {
         if(sky_&&!ortho){vkCmdBindPipeline(cmd_,VK_PIPELINE_BIND_POINT_GRAPHICS,skyPipeline_);vkCmdBindDescriptorSets(cmd_,VK_PIPELINE_BIND_POINT_GRAPHICS,layout_,0,1,&descriptor_,0,nullptr);vkCmdDraw(cmd_,3,1,0,0);vkCmdBindPipeline(cmd_,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline_);}
         struct Push{Mat4 matrix;uint32_t texture;};
@@ -605,6 +625,7 @@ class Preview {
             }else{
                 for(const auto& range:batch_.ranges){
 #ifdef STRATUM_VULKAN_EDITOR
+                    if(range.mxDraw>=0&&mxpass::blended(batch_.mxDraws[range.mxDraw].draw.render.blend))continue;
                     if(recordSceneMx(range.mxDraw)){
                         // Restore the ordinary layout, geometry and push constants after MaterialX.
                         vkCmdBindPipeline(cmd_,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline_);
@@ -620,6 +641,15 @@ class Preview {
             }
         }
         if(grid_){vkCmdBindPipeline(cmd_,VK_PIPELINE_BIND_POINT_GRAPHICS,gridPipeline_);vkCmdDraw(cmd_,3,1,0,0);}
+#ifdef STRATUM_VULKAN_EDITOR
+        if(mxRendering_)recordMx();
+        std::vector<int32_t> transparent;
+        const Vec3 forward{lighting.forwardSky.x,lighting.forwardSky.y,lighting.forwardSky.z};
+        for(size_t i=0;i<batch_.mxDraws.size();++i)
+            if(mxpass::blended(batch_.mxDraws[i].draw.render.blend))transparent.push_back(static_cast<int32_t>(i));
+        std::ranges::stable_sort(transparent,{},[&](int32_t i){return -Dot(batch_.mxDraws[i].draw.sortCenter,forward);});
+        for(const auto index:transparent)recordSceneMx(index);
+#endif
         }
         vkCmdEndRenderPass(cmd_);
         viewport.width=float(extent_.width);viewport.height=float(extent_.height);scissor.extent=extent_;rp.renderArea.extent=extent_;rp.renderPass=postPass_;rp.framebuffer=im.framebuffer;rp.clearValueCount=0;rp.pClearValues=nullptr;vkCmdBeginRenderPass(cmd_,&rp,VK_SUBPASS_CONTENTS_INLINE);vkCmdBindPipeline(cmd_,VK_PIPELINE_BIND_POINT_GRAPHICS,postPipeline_);vkCmdSetViewport(cmd_,0,1,&viewport);vkCmdSetScissor(cmd_,0,1,&scissor);struct PostPush{float exposure;int32_t fxaa,preview,encode;};static_assert(sizeof(PostPush)==16);const PostPush post{exposure_,fxaa()?1:0,(gallery_||externalScene_)&&sourceLighting_?1:0,srgb(colorFormat_)?0:1};vkCmdPushConstants(cmd_,postLayout_,VK_SHADER_STAGE_FRAGMENT_BIT,0,16,&post);vkCmdBindDescriptorSets(cmd_,VK_PIPELINE_BIND_POINT_GRAPHICS,postLayout_,0,1,&postSet_,0,nullptr);vkCmdDraw(cmd_,3,1,0,0);
@@ -658,7 +688,9 @@ public:
 #ifdef STRATUM_VULKAN_EDITOR
     std::vector<uint8_t> materialXFrame(const mxvk::Json& report,const MxCapture& draw,uint32_t side,uint32_t& compiled,bool stage,bool flat){
         require(offscreenMaterial_&&side==384&&!draw.indices.empty()&&!draw.vertices.empty(),"Invalid MaterialX Vulkan preview");
-        require(report.at("compiler")=="MaterialX ShaderGen"&&report.at("execution")=="not-executed"&&report.at("previewCompatibility").at("opaqueStandardSurface")==true,"Unsupported MaterialX Vulkan preview contract");
+        const auto& profile=report.at("previewCompatibility");
+        require(report.at("compiler")=="MaterialX ShaderGen"&&report.at("execution")=="not-executed"&&
+            profile.value("standardSurface",profile.at("opaqueStandardSurface").get<bool>()),"Unsupported MaterialX Vulkan preview contract");
         Batch scene;
         scene.sun=draw.light;std::copy_n(draw.clear.data(),4,scene.clear);
         if(stage){
@@ -674,8 +706,8 @@ public:
         if(dirty_||!materialColor_.image)recreateMaterialTarget(side);
         const auto& shader=report.at("vulkan");const auto vertex=shader.at("vertex").get<std::string>(),fragment=shader.at("fragment").get<std::string>();
         compiled=0;
-        if(!mxPipeline_||vertex!=mxPipeline_->vertex||fragment!=mxPipeline_->fragment){
-            auto replacement=buildMxPipeline(vertex,fragment);if(mxPipeline_)freeMxPipeline(*mxPipeline_);mxPipeline_=std::move(replacement);compiled=1;
+        if(!mxPipeline_||vertex!=mxPipeline_->vertex||fragment!=mxPipeline_->fragment||!mxPipelineState(*mxPipeline_,draw.render)){
+            auto replacement=buildMxPipeline(vertex,fragment,draw.render);if(mxPipeline_)freeMxPipeline(*mxPipeline_);mxPipeline_=std::move(replacement);compiled=1;
         }
         updateMxResources(report,draw);
         mxRendering_=true;

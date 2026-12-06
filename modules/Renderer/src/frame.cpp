@@ -1,6 +1,7 @@
 #include "device.hpp"
 #include <stratum/editor_grid_policy.hpp>
 #include <stratum/materialx_environment.hpp>
+#include <stratum/materialx_pass.hpp>
 
 #include <algorithm>
 
@@ -135,24 +136,40 @@ StratumResult Device::draw(const StratumDraw* d) {
 }
 StratumResult Device::mx_draw(const StratumMxDraw* packet) {
     if(!active_)return STRATUM_WRONG_STATE;
-    if(!packet||(packet->base.size!=sizeof(StratumMxDraw)&&packet->base.size!=offsetof(StratumMxDraw,environment))||
-        packet->base.mode!=STRATUM_LIT||packet->base.texture||packet->texture_count>STRATUM_MX_TEXTURE_LIMIT)return STRATUM_INVALID;
-    const auto env=packet->base.size==sizeof(StratumMxDraw)&&packet->environment.samples?packet->environment:stratum::mxenv::defaults;
-    if(!stratum::mxenv::valid(env))return STRATUM_INVALID;
-    const auto& d=packet->base;const auto* mesh=meshes_.get(d.mesh);const auto* program=programs_.get(d.program);
-    if(!mesh||!program||!mesh->materialx||!program->materialx||program->mx_texture_count!=packet->texture_count)return STRATUM_INVALID;
+    if(!packet||!mxpass::drawSize(packet->base.size))return STRATUM_INVALID;
+    return mx_submit(*packet,frame_,false);
+}
+StratumResult Device::mx_prepare_shadow(const StratumMxDraw* draws,uint32_t count){
+    if(active_)return STRATUM_WRONG_STATE;
+    masked_casters_.clear();
+    if(count>1024||(count&&!draws))return STRATUM_INVALID;
+    if(!count)return STRATUM_OK;
+    for(uint32_t i=0;i<count;++i)
+        if(draws[i].base.size!=sizeof(StratumMxDraw)||draws[i].render.blend!=STRATUM_MX_MASKED)return STRATUM_INVALID;
+    masked_casters_.assign(draws,draws+count);
+    return STRATUM_OK;
+}
+StratumResult Device::mx_submit(const StratumMxDraw& packet,const StratumRenderFrame& view,bool shadow) {
+    const auto& d=packet.base;
+    if(d.mode!=STRATUM_LIT||d.texture||packet.texture_count>STRATUM_MX_TEXTURE_LIMIT)return STRATUM_INVALID;
+    const auto env=d.size!=offsetof(StratumMxDraw,environment)&&packet.environment.samples?packet.environment:mxenv::defaults;
+    const auto state=mxpass::render(packet);
+    if(!mxenv::valid(env)||!mxpass::valid(state))return STRATUM_INVALID;
+    const auto* mesh=meshes_.get(d.mesh);const auto* program=programs_.get(d.program);
+    if(!mesh||!program||!mesh->materialx||!program->materialx||program->mx_texture_count!=packet.texture_count)return STRATUM_INVALID;
     std::array<GLuint,STRATUM_MX_TEXTURE_LIMIT> textureNames{};
-    for(uint32_t i=0;i<packet->texture_count;++i){auto* t=textures_.get(packet->textures[i]);if(!t)return STRATUM_NOT_FOUND;textureNames[i]=t->name.id;}
+    for(uint32_t i=0;i<packet.texture_count;++i){auto* t=textures_.get(packet.textures[i]);if(!t)return STRATUM_NOT_FOUND;textureNames[i]=t->name.id;}
     const auto model=matrix(d.model);if(!IsAffine(model))return STRATUM_INVALID;
     const auto n=TryNormalMatrix(model);if(!n)return STRATUM_INVALID;
     const auto normal4=FromLinear(*n);const auto p=program->name.id;
-    if(stats_.draws==UINT32_MAX||stats_.triangles>UINT32_MAX-static_cast<uint32_t>(mesh->count/3))return STRATUM_INVALID;
+    if(!shadow&&(stats_.draws==UINT32_MAX||stats_.triangles>UINT32_MAX-static_cast<uint32_t>(mesh->count/3)))return STRATUM_INVALID;
     gl_.UseProgram(p);
-    gl_.ProgramUniformMatrix4fv(p,program->vp,1,GL_FALSE,frame_.view_projection);
+    gl_.ProgramUniformMatrix4fv(p,program->vp,1,GL_FALSE,view.view_projection);
     gl_.ProgramUniformMatrix4fv(p,program->model,1,GL_FALSE,d.model);
     gl_.ProgramUniformMatrix4fv(p,program->normal,1,GL_FALSE,normal4.data());
-    gl_.ProgramUniform3fv(p,program->eye,1,frame_.eye);
-    const float direction[]{-frame_.light[0],-frame_.light[1],-frame_.light[2]},white[]{1,1,1};
+    gl_.ProgramUniform3fv(p,program->eye,1,view.eye);
+    const auto sun=TryNormalize(Vec3{view.light[0],view.light[1],view.light[2]});if(!sun)return STRATUM_INVALID;
+    const float direction[]{-sun->x,-sun->y,-sun->z},white[]{1,1,1};
     gl_.ProgramUniform1i(p,program->mx_light_count,1);gl_.ProgramUniform1i(p,program->mx_light_type,1);
     gl_.ProgramUniform3fv(p,program->mx_light_direction,1,direction);gl_.ProgramUniform3fv(p,program->mx_light_color,1,white);
     gl_.ProgramUniform1f(p,program->mx_light_intensity,2.f);
@@ -161,22 +178,29 @@ StratumResult Device::mx_draw(const StratumMxDraw* packet) {
     gl_.ProgramUniform1i(p,program->mx_env_mips,static_cast<GLint>(env.radiance_mips));
     gl_.ProgramUniform1i(p,program->mx_env_samples,static_cast<GLint>(env.samples));
     gl_.ProgramUniform1f(p,program->mx_env_intensity,env.intensity);
-    for(uint32_t i=0;i<packet->texture_count;++i)gl_.BindTextureUnit(i,textureNames[i]);
+    gl_.ProgramUniform1f(p,program->mx_cutoff,state.blend==STRATUM_MX_MASKED?state.cutoff:0.f);
+    for(uint32_t i=0;i<packet.texture_count;++i)gl_.BindTextureUnit(i,textureNames[i]);
     if(program->cascade_count>=0){
-        const auto cascades=lighting_info_.shadow_size?cascade_count_:0u;
+        const auto cascades=!shadow&&lighting_info_.shadow_size?cascade_count_:0u;
         gl_.ProgramUniform1i(p,program->cascade_count,static_cast<GLint>(cascades));
         gl_.ProgramUniformMatrix4fv(p,program->cascade_vp,3,GL_FALSE,light_vps_.data());
         gl_.ProgramUniform4fv(p,program->cascade_params,3,cascade_params_.data());
         gl_.ProgramUniform3fv(p,program->shadow_forward,1,shadow_forward_.data());
-        for(uint32_t i=0;i<3;++i)gl_.BindTextureUnit(packet->texture_count+i,i<cascades?shadow_depths_[i].id:0);
+        for(uint32_t i=0;i<3;++i)gl_.BindTextureUnit(packet.texture_count+i,i<cascades?shadow_depths_[i].id:0);
     }
-    gl_.BindVertexArray(mesh->vao.id);gl_.Enable(GL_CULL_FACE);gl_.DepthMask(GL_TRUE);
+    const bool blend=mxpass::blended(state.blend);
+    gl_.BindVertexArray(mesh->vao.id);
+    if(shadow||state.two_sided)gl_.Disable(GL_CULL_FACE);else gl_.Enable(GL_CULL_FACE);
+    gl_.DepthMask(blend?GL_FALSE:GL_TRUE);
+    if(blend){gl_.Enable(GL_BLEND);gl_.BlendFuncSeparate(GL_ONE,state.blend==STRATUM_MX_ADDITIVE?GL_ONE:GL_ONE_MINUS_SRC_ALPHA,GL_ZERO,GL_ONE);}
+    else gl_.Disable(GL_BLEND);
     gl_.FrontFace(Determinant(LinearPart(model))<0?GL_CW:GL_CCW);gl_.PolygonMode(GL_FRONT_AND_BACK,GL_FILL);
     if(mesh->indices)gl_.DrawElements(mesh->primitive,mesh->count,GL_UNSIGNED_INT,nullptr);
     else gl_.DrawArrays(mesh->primitive,0,mesh->count);
-    for(uint32_t i=0;i<packet->texture_count;++i)gl_.BindTextureUnit(i,0);
-    if(program->cascade_count>=0)for(uint32_t i=0;i<3;++i)gl_.BindTextureUnit(packet->texture_count+i,0);
-    ++stats_.draws;stats_.triangles+=static_cast<uint32_t>(mesh->count/3);
+    for(uint32_t i=0;i<packet.texture_count;++i)gl_.BindTextureUnit(i,0);
+    if(program->cascade_count>=0)for(uint32_t i=0;i<3;++i)gl_.BindTextureUnit(packet.texture_count+i,0);
+    if(blend){gl_.Disable(GL_BLEND);gl_.DepthMask(GL_TRUE);}
+    if(!shadow){++stats_.draws;stats_.triangles+=static_cast<uint32_t>(mesh->count/3);}
     return check("Draw MaterialX ShaderGen")?STRATUM_OK:STRATUM_FAILED;
 }
 StratumResult Device::editor_grid(const StratumEditorGridDesc* desc) {
@@ -343,6 +367,7 @@ StratumResult Device::lighting_info(StratumEditorLightingInfo* out){
 StratumResult Device::lighting_prepare(const StratumRenderFrame* frame,const float* focus,uint32_t ortho,
                                        const StratumDraw* draws,uint32_t count){
     if(active_)return STRATUM_WRONG_STATE;
+    auto masked=std::exchange(masked_casters_,{});
     finish_query();prepared_=false;lighting_info_={sizeof(lighting_info_),0,0,0,0};
     if(!frame||frame->size!=sizeof(*frame)||!focus||ortho>1||count>100000||(count&&!draws)||
        !finite(frame->view_projection)||!finite(frame->eye)||!finite(frame->light)||!finite(std::span(focus,3)))return STRATUM_INVALID;
@@ -442,6 +467,13 @@ StratumResult Device::lighting_prepare(const StratumRenderFrame* frame,const flo
                 gl_.ProgramUniformMatrix4fv(shadow_program_.id,shadow_model_,1,GL_FALSE,d.model);gl_.BindVertexArray(mesh->vao.id);
                 if(mesh->indices)gl_.DrawElements(GL_TRIANGLES,mesh->count,GL_UNSIGNED_INT,nullptr);
                 else gl_.DrawArrays(GL_TRIANGLES,0,mesh->count);
+                ++lighting_info_.shadow_draws;
+            }
+            auto maskView=*frame;
+            std::copy_n(light_vps_.data()+c*16,16,maskView.view_projection);
+            for(const auto& packet:masked){
+                const auto result=mx_submit(packet,maskView,true);
+                if(result!=STRATUM_OK){reset_state();finish_query();return result;}
                 ++lighting_info_.shadow_draws;
             }
         }

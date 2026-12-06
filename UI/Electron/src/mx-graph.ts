@@ -326,6 +326,7 @@ export function useNonMetalSurface(xml: string) {
 
 export function materialChannelPreview(xml: string, channel: 'color'|'roughness') {
   const context = open(xml);
+  context.root.setAttribute('stratumBlend','opaque');
   const material = [...context.nodes.values()].find(node => node.localName === 'surfacematerial');
   const connected = material && findInput(material, 'surfaceshader');
   const surface = connected && context.nodes.get(attr(connected, 'nodename'));

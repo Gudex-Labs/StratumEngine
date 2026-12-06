@@ -12,6 +12,7 @@ constexpr StratumRendererFunctions renderer{
     Call<&Device::info>::run,Call<&Device::stats>::run,Call<&Device::gpu_time>::run};
 
 constexpr StratumMaterialXGraphicsFunctions materialx{Call<&Device::mx_mesh>::run,Call<&Device::mx_program>::run,Call<&Device::mx_draw>::run};
+constexpr StratumMaterialXShadowFunctions maskedShadow{Call<&Device::mx_prepare_shadow>::run};
 constexpr StratumViewportTextureFunctions viewport{Call<&Device::viewport_texture>::run};
 constexpr StratumEditorGridFunctions grid{Call<&Device::editor_grid>::run};
 constexpr StratumRenderPipelineFunctions pipeline{Call<&Device::pipeline_configure>::run,Call<&Device::pipeline_info>::run};
@@ -62,6 +63,9 @@ StratumResult init(void* ptr) noexcept {
         if(mx!=STRATUM_OK)return mx;
         const auto mxScene=host->register_service(host->context,STRATUM_MATERIALX_SCENE_ID,&mxService,&token);
         if(mxScene!=STRATUM_OK)return mxScene;
+        const StratumService shadowService{sizeof(shadowService),1,&maskedShadow,&self,sizeof(maskedShadow)};
+        const auto mask=host->register_service(host->context,STRATUM_MATERIALX_SHADOW_ID,&shadowService,&token);
+        if(mask!=STRATUM_OK)return mask;
         const StratumService graphicsService{sizeof(graphicsService),STRATUM_GRAPHICS_VERSION,&stratum::render::graphics_functions,&self,sizeof(StratumGraphicsFunctions)};
         return host->register_service(host->context,STRATUM_GRAPHICS_ID,&graphicsService,&token);
     });

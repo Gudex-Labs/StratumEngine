@@ -1,5 +1,6 @@
 #pragma once
 #include <stratum/materialx_environment.hpp>
+#include <stratum/materialx_pass.hpp>
 #include "scene.hpp"
 #include <stratum/graphics.h>
 #include <stratum/materialx_graphics.h>
@@ -54,6 +55,8 @@ struct MxCapture {
     Mat4 model=Mat4::Identity(),vp=Mat4::Identity();
     Vec3 eye{},light{};std::array<float,4> clear{};
     StratumMxEnvironment environment=stratum::mxenv::defaults;
+    StratumMxRenderState render{};
+    Vec3 sortCenter{};
 };
 struct MxSceneDraw {
     std::shared_ptr<const nlohmann::json> report;
@@ -169,14 +172,16 @@ public:
             const auto& full=*reinterpret_cast<const StratumMxVkProgramDesc*>(d);
             check(full.report&&full.report_size&&full.report_size<=1000000,"MaterialX Vulkan report size");
             auto parsed=nlohmann::json::parse(full.report,full.report+full.report_size);
-            check(parsed.at("compiler")=="MaterialX ShaderGen"&&parsed.at("execution")=="not-executed"&&parsed.at("previewCompatibility").at("opaqueStandardSurface")==true,"MaterialX Vulkan scene report");
+            const auto& profile=parsed.at("previewCompatibility");
+            check(parsed.at("compiler")=="MaterialX ShaderGen"&&parsed.at("execution")=="not-executed"&&
+                profile.value("standardSurface",profile.at("opaqueStandardSurface").get<bool>()),"MaterialX Vulkan scene report");
             check(parsed.at("openGL").at("vertex")==d->vertex&&parsed.at("openGL").at("fragment")==d->fragment,"MaterialX capture source mismatch");
             report=std::make_shared<const nlohmann::json>(std::move(parsed));
         }
         *out=s.next++;s.mxPrograms.emplace(*out,MxProgram{std::move(names),std::move(report)});return STRATUM_OK;
     });}
     static StratumResult STRATUM_CALL mxDraw(void* p,const StratumMxDraw* d) noexcept {return call(p,[&](Provider& s)->StratumResult{
-        check(d&&(d->base.size==sizeof(*d)||d->base.size==offsetof(StratumMxDraw,environment))&&s.recording&&d->base.mode==STRATUM_LIT,"MaterialX capture draw");
+        check(d&&mxpass::drawSize(d->base.size)&&s.recording&&d->base.mode==STRATUM_LIT,"MaterialX capture draw");
         const auto& m=s.mxMeshes.at(d->base.mesh);const auto& base=m.base;const auto& program=s.mxPrograms.at(d->base.program);const auto& names=program.names;
         check(program.report||s.mxCapture.vertices.empty(),"MaterialX preview draw budget");
         if(program.report&&(s.batch.mxDraws.size()>=512||base.vertex_count>100000||base.index_count>300000)){
@@ -186,8 +191,11 @@ public:
         }
         check(d->texture_count==names.size()&&base.topology==STRATUM_TRIANGLES&&base.index_count&&base.index_count%3==0&&base.vertex_count<=100000&&base.index_count<=300000,"MaterialX capture geometry");
         const auto& b=s.buffers.at(base.vertices);const auto& ib=s.buffers.at(base.indices);MxCapture capture;
-        if(d->base.size==sizeof(*d)&&d->environment.samples)capture.environment=d->environment;
+        if(d->base.size!=offsetof(StratumMxDraw,environment)&&d->environment.samples)capture.environment=d->environment;
         check(stratum::mxenv::valid(capture.environment),"MaterialX capture environment");
+        capture.render=mxpass::render(*d);
+        if(d->base.size==sizeof(*d))capture.sortCenter={d->sort_center[0],d->sort_center[1],d->sort_center[2]};
+        check(mxpass::valid(capture.render)&&IsFinite(capture.sortCenter),"MaterialX capture render state");
         std::copy_n(d->base.model,16,capture.model.data());capture.vp=s.batch.vp;capture.eye=s.batch.cameraEye;capture.light=s.batch.sun;std::copy_n(s.batch.clear,4,capture.clear.data());
         capture.vertices.reserve(base.vertex_count);for(uint32_t i=0;i<base.vertex_count;++i){const auto at=size_t(i)*base.stride;
             capture.vertices.push_back({{field(b,at,base.position,Vec3{}),field(b,at,base.normal,Up),field(b,at,base.uv,Vec2{}),field(b,at,base.color,Vec4{1,1,1,1})},field(b,at,m.tangent,Vec3{}),field(b,at,m.bitangent,Vec3{})});}

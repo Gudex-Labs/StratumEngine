@@ -46,6 +46,10 @@
     {
       "id": "stratum.graphics.materialx_scene",
       "version": 1
+    },
+    {
+      "id": "stratum.graphics.materialx_masked_shadow",
+      "version": 1
     }
   ]
 }

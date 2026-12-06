@@ -9,6 +9,7 @@ export const fields=[
  {name:'normal',label:'Normal Map',type:'vector3',value:'',map:true},
  {name:'emission',label:'Emission Weight',type:'float',value:'0',map:false},
  {name:'emission_color',label:'Emission Color',type:'color3',value:'1, 1, 1',map:true},
+ {name:'opacity',label:'Opacity',type:'color3',value:'1, 1, 1',map:true},
  {name:'coat',label:'Clear Coat Weight',type:'float',value:'0',map:false},
  {name:'coat_roughness',label:'Clear Coat Roughness',type:'float',value:'0.1',map:false}
 ];
@@ -26,14 +27,32 @@ function parse(xml){
 function info(ctx,field){
  const p=input(ctx.surface,field.name),nodeName=p?.getAttribute('nodename')||'',n=ctx.find(nodeName);
  const normal=field.name==='normal'&&n?.localName==='normalmap'?n:null;
- const source=normal?ctx.find(input(normal,'in')?.getAttribute('nodename')):n;
- const image=source?.localName==='image'&&source.getAttribute('type')===field.type?source:null;
+ const opacity=field.name==='opacity'&&n?.localName==='convert'&&n.getAttribute('doc')==='Stratum surface editor'?n:null;
+ const source=(normal||opacity)?ctx.find(input(normal||opacity,'in')?.getAttribute('nodename')):n;
+ const image=source?.localName==='image'&&source.getAttribute('type')===(opacity?'vector3':field.type)?source:null;
  const id=input(image||ctx.root,'file')?.getAttribute('value')||'';
  const mapped=!!(nodeName&&image&&id&&(field.name!=='normal'||normal));
  const scale=normal?input(normal,'scale'):undefined;
  return {value:p?.getAttribute('value')??field.value,connected:nodeName,texture:mapped?id:'',strength:scale?.getAttribute('value')??'1',strengthConnected:!!scale?.getAttribute('nodename'),custom:!!nodeName&&!mapped};
 }
 export function readSurface(xml){const ctx=parse(xml);return Object.fromEntries(fields.map(f=>[f.name,info(ctx,f)]));}
+export function readRendering(xml){
+ const ctx=parse(xml),opacity=info(ctx,fields.find(field=>field.name==='opacity'));
+ const mode=ctx.root.getAttribute('stratumBlend')??'auto';
+ return {mode,automatic:opacity.connected||opacity.value.split(',').some(value=>Number(value)!==1)?'Translucent':'Opaque',
+  cutoff:ctx.root.getAttribute('stratumOpacityCutoff')??'0.5',twoSided:ctx.root.getAttribute('stratumTwoSided')==='true'};
+}
+export function editRendering(xml,key,value){
+ const {doc,root}=parse(xml);
+ if(key==='mode'&&['auto','opaque','masked','translucent','additive'].includes(value)){
+  if(value==='auto')root.removeAttribute('stratumBlend');else root.setAttribute('stratumBlend',value);
+ }else if(key==='cutoff'&&typeof value==='string'&&value.trim()&&Number.isFinite(Number(value))&&Number(value)>=0&&Number(value)<=1){
+  root.setAttribute('stratumOpacityCutoff',String(Number(value)));
+ }else if(key==='twoSided'&&typeof value==='boolean'){
+  if(value)root.setAttribute('stratumTwoSided','true');else root.removeAttribute('stratumTwoSided');
+ }else throw Error('Invalid material rendering setting');
+ return new XMLSerializer().serializeToString(doc);
+}
 function port(ctx,node,name,type,attrs){
  let p=input(node,name);if(!p){p=ctx.doc.createElement('input');p.setAttribute('name',name);node.append(p);}
  p.setAttribute('type',type);for(const k of ['value','nodename','output'])p.removeAttribute(k);
@@ -51,8 +70,9 @@ export function editSurface(xml,key,op,value){
   if(!f.map||typeof value!=='string')throw Error('Unknown texture input');
   if(value){
    // A fresh image per input prevents changes from affecting shared nodes.
-   const image=add(ctx,'image','stratum_'+key+'_image',f.type);port(ctx,image,'file','filename',{value});let source=image;
+   const image=add(ctx,'image','stratum_'+key+'_image',key==='opacity'?'vector3':f.type);port(ctx,image,'file','filename',{value});let source=image;
    if(key==='normal'){source=add(ctx,'normalmap','stratum_normal_map','vector3');port(ctx,source,'in','vector3',{nodename:image.getAttribute('name')});port(ctx,source,'scale','float',{value:current.strengthConnected?'1':current.strength});}
+   if(key==='opacity'){source=add(ctx,'convert','stratum_opacity_data','color3');source.setAttribute('nodedef','ND_convert_vector3_color3');port(ctx,source,'in','vector3',{nodename:image.getAttribute('name')});}
    port(ctx,ctx.surface,key,f.type,{nodename:source.getAttribute('name')});
   }else{input(ctx.surface,key)?.remove();}
   if(current.connected)prune(ctx,current.connected);

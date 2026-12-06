@@ -24,6 +24,7 @@
 #include <stratum/graphics.h>
 #include <stratum/materialx_graphics.h>
 #include <stratum/materialx_environment.hpp>
+#include <stratum/materialx_pass.hpp>
 #include <json.hpp>
 #include <stratum/editor_grid_policy.hpp>
 
@@ -45,13 +46,13 @@ struct BrushDraw {
     uint64_t serial{};
 };
 struct MxVertex {Vertex base;Vec3 tangent,bitangent;};
-struct SurfaceDraw {BrushDraw mesh,mxMesh;uint32_t material{};std::array<float,4> tint{};Geometry source;bool mxAttempted{};};
+struct SurfaceDraw {BrushDraw mesh,mxMesh;uint32_t material{};std::array<float,4> tint{};Geometry source;Vec3 center{};bool mxAttempted{};};
 struct MaterialTexture {
     std::string id;
     bool linearData{};
     bool operator==(const MaterialTexture&) const =default;
 };
-struct SceneMxProgram {StratumRenderHandle program{};std::vector<MaterialTexture> textures;uint64_t used{};};
+struct SceneMxProgram {StratumRenderHandle program{};std::vector<MaterialTexture> textures;uint64_t used{};StratumMxRenderState render{};};
 struct Demo {
     explicit Demo(const StratumHostApi* api):host(api),thread(std::this_thread::get_id()){}
     const StratumHostApi* host;
@@ -169,7 +170,7 @@ struct SurfaceUpload {const StratumGraphicsFunctions& r;void* context;Demo& demo
 StratumResult STRATUM_CALL upload_surfaces(void* raw,uint64_t serial,float grid,const StratumBrushSurfaceBatch* batches,uint32_t count) noexcept {
     auto& s=*static_cast<SurfaceUpload*>(raw);s.gridStep=grid;
     if(s.demo.surfaceSerial==serial)return STRATUM_OK;
-    if(count>128||(count&&!batches))return STRATUM_INVALID;
+    if(count>512||(count&&!batches))return STRATUM_INVALID;
     std::vector<SurfaceDraw> candidate;
     try {
         candidate.resize(count);
@@ -186,6 +187,12 @@ StratumResult STRATUM_CALL upload_surfaces(void* raw,uint64_t serial,float grid,
                 item.source.vertices.reserve(b.vertex_count);item.source.indices.assign(b.indices,b.indices+b.index_count);
                 for(uint32_t j=0;j<b.vertex_count;++j){const auto* raw=static_cast<const uint8_t*>(b.vertices)+size_t(j)*b.stride;Vertex v{};
                     std::memcpy(&v.position,raw,12);std::memcpy(&v.normal,raw+12,12);std::memcpy(&v.uv,raw+24,8);v.color={1,1,1,1};item.source.vertices.push_back(v);}
+                auto low=item.source.vertices.front().position,high=low;
+                for(const auto& v:item.source.vertices){
+                    low={std::min(low.x,v.position.x),std::min(low.y,v.position.y),std::min(low.z,v.position.z)};
+                    high={std::max(high.x,v.position.x),std::max(high.y,v.position.y),std::max(high.z,v.position.z)};
+                }
+                item.center=(low+high)*.5f;
             }
         }
     }catch(...){release_surfaces(s.r,s.context,candidate);return STRATUM_FAILED;}
@@ -359,11 +366,14 @@ struct ExternalTextures {
         try{self.externalTextures.insert(key,upload.handle,upload.handle?upload.bytes:0);}catch(...){if(upload.handle)(void)r.destroy(ctx,upload.handle);throw;}return upload.handle?upload.handle:fallback();
     }
 };
-struct MxSource {std::string vertex,fragment;std::vector<std::string> samplers;std::vector<MaterialTexture> textures;};
+struct MxSource {std::string vertex,fragment;std::vector<std::string> samplers;std::vector<MaterialTexture> textures;StratumMxRenderState render{};};
 MxSource mx_source(const nlohmann::json& source){
         if(source.at("compiler")!="MaterialX ShaderGen"||source.at("execution")!="not-executed")throw std::invalid_argument("Invalid MaterialX report interface");
         const auto& compatibility=source.at("previewCompatibility");
-        if(!compatibility.at("opaqueStandardSurface").get<bool>())throw std::invalid_argument(compatibility.at("reason").get<std::string>());
+        if(!compatibility.value("standardSurface",compatibility.at("opaqueStandardSurface").get<bool>()))throw std::invalid_argument(compatibility.at("reason").get<std::string>());
+        const auto mode=source.value("renderState",nlohmann::json::object());
+        const StratumMxRenderState render{mode.value("blend",0u),mode.value("twoSided",false)?1u:0u,mode.value("cutoff",.5f)};
+        if(!stratum::mxpass::valid(render))throw std::invalid_argument("Invalid MaterialX render state");
         const auto& gl=source.at("openGL");const auto vertex=gl.at("vertex").get<std::string>(),fragment=gl.at("fragment").get<std::string>();
         std::vector<std::string> samplers;
         std::vector<MaterialTexture> textures;
@@ -384,7 +394,7 @@ MxSource mx_source(const nlohmann::json& source){
             if(samplers.size()>=STRATUM_MX_TEXTURE_LIMIT)throw std::invalid_argument("Invalid MaterialX report interface");
             samplers.push_back(name);textures.push_back(std::move(texture));
         }
-    return {vertex,fragment,std::move(samplers),std::move(textures)};
+    return {vertex,fragment,std::move(samplers),std::move(textures),render};
 }
 // Use the existing ShaderGen interface and GPU texture service. Scene cache is independent of Preview.
 struct SceneMaterialX {
@@ -428,13 +438,16 @@ struct SceneMaterialX {
                 require(mx->program(graphics.context,&full.base,&entry.program),"Capture linked Vulkan MaterialX shader");}
             else require(mx->program(graphics.context,&desc,&entry.program),"Compile linked MaterialX shader");
             entry.textures=std::move(src.textures);
+            entry.render=src.render;
         }catch(const std::exception& ex){if(entry.program)(void)r.destroy(ctx,entry.program);entry.program=0;warn(id,ex.what());}
         return &entry;
     }
-    bool packet(const SceneMxProgram& p,const char* id,const StratumDraw& base,StratumRenderHandle mesh,StratumMxDraw& result){
+    bool packet(const SceneMxProgram& p,const char* id,const StratumDraw& base,StratumRenderHandle mesh,Vec3 center,StratumMxDraw& result){
         if(!p.program||!mesh)return false;
         result={};result.base=base;result.base.size=sizeof(result);result.base.mesh=mesh;result.base.program=p.program;result.base.texture=0;
         result.texture_count=static_cast<uint32_t>(p.textures.size());
+        result.render=p.render;
+        result.sort_center[0]=center.x;result.sort_center[1]=center.y;result.sort_center[2]=center.z;
         try{for(size_t i=0;i<p.textures.size();++i){const auto& texture=p.textures[i];result.textures[i]=external.get(texture.id,texture.linearData);if(!result.textures[i]||result.textures[i]==d.missingTexture)throw std::runtime_error("Texture unavailable or over budget");}}
         catch(const std::exception& ex){warn(id,ex.what());return false;}result.environment=external.environment;return true;
     }
@@ -592,7 +605,7 @@ StratumResult render_frame(void* ptr,const StratumDemoFrame* d,const StratumDemo
             std::copy_n(item.matrix,16,draw.model);
             std::copy_n(tint,4,draw.tint);
             if(missing&&*linkId&&d->mode==STRATUM_LIT&&mxScene.mx){
-                try{if(const auto* p=mxScene.get(linkId);p&&p->program){StratumMxDraw packet{};if(mxScene.packet(*p,linkId,draw,mxScene.primitive(item.primitive),packet))mxDraws.emplace(draws.size(),packet);}}
+                try{if(const auto* p=mxScene.get(linkId);p&&p->program){StratumMxDraw packet{};if(mxScene.packet(*p,linkId,draw,mxScene.primitive(item.primitive),{draw.model[12],draw.model[13],draw.model[14]},packet))mxDraws.emplace(draws.size(),packet);}}
                 catch(const std::exception& ex){mxScene.warn(linkId,ex.what());}
             }
             draws.push_back(draw);
@@ -620,18 +633,47 @@ StratumResult render_frame(void* ptr,const StratumDemoFrame* d,const StratumDemo
             StratumDraw draw{sizeof(draw),d->mode,item.mesh.mesh,imported?imported:textured?self.preview_textures[material]:0,0,{}, {},.16f,36};
             const auto identity=Mat4::Identity();std::copy_n(identity.data(),16,draw.model);std::copy_n(tint.data(),4,draw.tint);
             if(missing&&*linkId&&d->mode==STRATUM_LIT&&mxScene.mx){
-                try{if(const auto* p=mxScene.get(linkId);p&&p->program){StratumMxDraw packet{};if(mxScene.packet(*p,linkId,draw,mxScene.surface(item),packet))mxDraws.emplace(draws.size(),packet);}}
+                try{if(const auto* p=mxScene.get(linkId);p&&p->program){StratumMxDraw packet{};if(mxScene.packet(*p,linkId,draw,mxScene.surface(item),item.center,packet))mxDraws.emplace(draws.size(),packet);}}
                 catch(const std::exception& ex){mxScene.warn(linkId,ex.what());}
             }
             draws.push_back(draw);
         }
+        std::vector<StratumDraw> casters;
+        std::vector<StratumMxDraw> masks;
+        if(!mxScene.vkCapture){
+            casters.reserve(draws.size());
+            for(size_t i=0;i<draws.size();++i){
+                const auto material=mxDraws.find(i);
+                if(material==mxDraws.end()||material->second.render.blend==STRATUM_MX_OPAQUE)casters.push_back(draws[i]);
+                else if(material->second.render.blend==STRATUM_MX_MASKED)masks.push_back(material->second);
+            }
+            if(!masks.empty()){
+                StratumService shadow{sizeof(shadow)};
+                require(self.host->query_service(self.host->context,STRATUM_MATERIALX_SHADOW_ID,1,&shadow),"Find MaterialX cutout shadow service");
+                if(shadow.functions_size!=sizeof(StratumMaterialXShadowFunctions))throw std::runtime_error("MaterialX cutout shadow ABI");
+                const auto& api=*static_cast<const StratumMaterialXShadowFunctions*>(shadow.functions);
+                require(api.prepare(shadow.context,masks.data(),static_cast<uint32_t>(masks.size())),"Prepare MaterialX cutout shadows");
+            }
+        }
+        const auto& solid=mxScene.vkCapture?draws:casters;
         const float focus[]{look.x,look.y,look.z};
-        require(r.prepare_lighting(s.context,&f,focus,d->orthographic,draws.data(),static_cast<uint32_t>(draws.size())),"Prepare editor lighting");
+        require(r.prepare_lighting(s.context,&f,focus,d->orthographic,solid.data(),static_cast<uint32_t>(solid.size())),"Prepare editor lighting");
+        std::vector<const StratumMxDraw*> transparent;
+        for(const auto& [_,packet]:mxDraws)if(stratum::mxpass::blended(packet.render.blend))transparent.push_back(&packet);
+        const auto forward=TryNormalize(look-eye).value_or(Forward);
+        std::ranges::stable_sort(transparent,{},[&](const auto* packet){
+            const auto& v=packet->sort_center;return -Dot(Vec3{v[0],v[1],v[2]},forward);
+        });
         require(r.begin(s.context,&f),"Demo begin");
         for(size_t i=0;i<draws.size();++i){
             const auto mx=mxDraws.find(i);
+            if(mx!=mxDraws.end()&&stratum::mxpass::blended(mx->second.render.blend))continue;
             const auto result=mx==mxDraws.end()?r.draw(s.context,&draws[i]):mxScene.mx->draw(mxScene.graphics.context,&mx->second);
             if(result!=STRATUM_OK){(void)r.end(s.context,0,0);require(result,"Draw scene geometry");}
+        }
+        for(const auto* packet:transparent){
+            const auto result=mxScene.mx->draw(mxScene.graphics.context,packet);
+            if(result!=STRATUM_OK){(void)r.end(s.context,0,0);require(result,"Draw transparent MaterialX geometry");}
         }
         if(showGrid) {
             uint32_t plane=0;
@@ -807,6 +849,7 @@ StratumResult STRATUM_CALL mx_preview(void* ptr,uint32_t primitive,const char* r
         ExternalTextures external(self,r,service.context);draw.texture_count=static_cast<uint32_t>(source.textures.size());
         for(size_t i=0;i<source.textures.size();++i){const auto& texture=source.textures[i];draw.textures[i]=external.get(texture.id,texture.linearData);if(!draw.textures[i]||draw.textures[i]==self.missingTexture)throw std::runtime_error("MaterialX texture unavailable or over budget");}
         draw.environment=external.environment;
+        draw.render=source.render;
         Vec3 eye{-190,-235,185},look{},light{-.4f,-.32f,1.f};float background=.03f;
         if(camera){const float y=DegreesToRadians(camera->yaw),p=DegreesToRadians(camera->pitch),l=DegreesToRadians(camera->light_yaw);
             const Vec3 radial{std::cos(p)*std::cos(y),std::cos(p)*std::sin(y),std::sin(p)},right{-std::sin(y),std::cos(y),0},up{-std::sin(p)*std::cos(y),-std::sin(p)*std::sin(y),std::cos(p)};

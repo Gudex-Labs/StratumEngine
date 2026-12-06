@@ -1,5 +1,6 @@
 #include <stratum/materialx_asset.hpp>
 #include "materialx_shadows.hpp"
+#include "materialx_surface_settings.hpp"
 #include <stratum/texture_reference.hpp>
 #include <MaterialXCore/Document.h>
 #include <MaterialXFormat/Util.h>
@@ -75,7 +76,8 @@ struct Library::Impl {
         options.readXIncludeFunction=[](auto, const auto&, const auto&,const auto*){throw std::invalid_argument("MaterialX XInclude forbidden");};
         auto doc=mx::createDocument();doc->setDataLibrary(library);
         mx::readFromXmlString(doc,std::string(xml),{},&options);
-        attributes(doc,{"version","doc","colorspace"});
+        attributes(doc,{"version","doc","colorspace","stratumBlend","stratumOpacityCutoff","stratumTwoSided"});
+        (void)surfaceSettings(doc,nullptr);
         require(doc->getAttribute("version")=="1.39","Expected MaterialX 1.39 document");
         auto nodes=doc->getNodes();require(nodes.size()==noncomment_children(*doc)&&nodes.size()>=2&&nodes.size()<=128,"Expected a flat MaterialX node document (2 to 128 nodes)");
         unsigned materials=0;size_t inputs=0;
@@ -174,22 +176,28 @@ Json Library::generate(std::string_view xml) const {
     // contracts at submission, not at document authoring or source inspection.
     std::string previewUnsupported;
     const auto surface=mat->getConnectedNode("surfaceshader");
-    if(!surface||surface->getCategory()!="standard_surface")previewUnsupported="Preview currently requires opaque Standard Surface";
+    const auto render=surfaceSettings(doc,surface);
+    if(!surface||surface->getCategory()!="standard_surface")previewUnsupported="Preview requires Standard Surface";
     else {
         const auto nonzero=[&](const char* name){auto input=surface->getInput(name);if(!input)return false;if(input->hasAttribute("nodename"))return true;const auto value=input->getValue();return value&&(!value->isA<float>()||value->asA<float>()!=0.f);};
         if(nonzero("transmission")||nonzero("subsurface"))previewUnsupported="Transmission and subsurface require additional render passes";
-        if(auto input=surface->getInput("opacity")){const auto value=input->getValue();if(input->hasAttribute("nodename")||(value&&(!value->isA<mx::Color3>()||value->asA<mx::Color3>()!=mx::Color3(1.f))))previewUnsupported="Opacity requires a non-opaque pipeline";}
         if(auto input=surface->getInput("thin_walled")){const auto value=input->getValue();if(input->hasAttribute("nodename")||(value&&(!value->isA<bool>()||value->asA<bool>())))previewUnsupported="Thin-walled shading is not supported by the opaque preview";}
+        if(render.blend==SurfaceSettings::opaque)surface->removeInput("opacity");
     }
-    Json result={{"compiler","MaterialX ShaderGen"},{"textures",textures},{"execution","not-executed"},{"previewCompatibility",{{"opaqueStandardSurface",previewUnsupported.empty()},{"reason",previewUnsupported}}}};
+    Json result={{"compiler","MaterialX ShaderGen"},{"textures",textures},{"execution","not-executed"},
+        {"previewCompatibility",{{"standardSurface",previewUnsupported.empty()},
+            {"opaqueStandardSurface",previewUnsupported.empty()&&render.blend==SurfaceSettings::opaque},{"reason",previewUnsupported}}},
+        {"renderState",{{"blend",static_cast<uint32_t>(render.blend)},{"cutoff",render.cutoff},{"twoSided",render.twoSided}}}};
     const auto light=impl_->library->getNodeDef("ND_directional_light");require(bool(light),"MaterialX directional light definition missing");
     for(unsigned backend=0;backend<2;++backend){auto generator=backend==0?mx::GlslShaderGenerator::create():mx::VkShaderGenerator::create();
         generator->registerTypeDefs(impl_->library);mx::GenContext context(generator);context.registerSourceCodeSearchPath(impl_->search);
         auto& options=context.getOptions();options.hwSpecularEnvironmentMethod=mx::SPECULAR_ENVIRONMENT_FIS;options.hwTransmissionRenderMethod=mx::TRANSMISSION_OPACITY;options.hwMaxActiveLightSources=1;options.hwSrgbEncodeOutput=false;options.emitColorTransforms=false;options.hwImplicitBitangents=false;
+        options.hwTransparency=render.blend!=SurfaceSettings::opaque;
         mx::HwShaderGenerator::bindLightShader(*light,1,context);
         auto shader=generator->generate("stratum_materialx",mat,context);require(bool(shader),"MaterialX shader generation failed");
         const auto& vs=shader->getSourceCode(mx::Stage::VERTEX);auto fs=shader->getSourceCode(mx::Stage::PIXEL);
         if(previewUnsupported.empty())addCascadeShadows(fs,backend!=0);
+        if(previewUnsupported.empty()&&render.blend==SurfaceSettings::masked)maskedColor(fs);
         require(!vs.empty()&&!fs.empty()&&vs.size()+fs.size()<=400000,"MaterialX generated shader size exceeded");
         result[backend==0?"openGL":"vulkan"]={{"vertex",vs},{"fragment",fs},
             {"vertexInterface",stage_report(shader->getStage(mx::Stage::VERTEX),dataPorts)},

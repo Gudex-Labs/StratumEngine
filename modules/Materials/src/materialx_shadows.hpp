@@ -77,6 +77,7 @@ float stratumSunVisibility(vec3 position,vec3 direction) {
     return mix(visible,cascade+1<count?stratumSampleCascade(cascade+1,position,slope):1.0,blend);
 }
 )GLSL";
-    fragment.insert(helper,code);
+    fragment.insert(helper,"\n#ifndef STRATUM_MASK_SHADOW_PASS\n"+code+
+        "\n#else\nfloat stratumSunVisibility(vec3 position,vec3 direction) { return 1.0; }\n#endif\n");
 }
 }

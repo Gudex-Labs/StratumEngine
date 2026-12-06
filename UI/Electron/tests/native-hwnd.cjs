@@ -678,6 +678,80 @@ async function run(){
       assert.ok(sceneChange(unshadowed,again)<.005,'Disabling shadows must restore the receiver');
       diagnostic.materialXCsmQA={shaded,unaffected,indirect};
       console.log(`PASS ${ready.graphicsApi} cascaded shadow on a MaterialX receiver with indirect light preserved`,diagnostic.materialXCsmQA);
+
+      const createSurface=async(params)=>{
+        const {id}=await asset('createMaterialX',{folder:''});
+        await setSurface(id,params);
+        return id;
+      };
+      async function setSurface(id,{mode='masked',opacity=.5,cutoff=.5,twoSided=false,emission='1, 0, 0',pattern=false}){
+        const {originalXml}=await asset('materialxRead',{id});
+        const graph=pattern?'<checkerboard name="mask" type="color3"><input name="uvtiling" type="vector2" value="0.4, 0.4"/></checkerboard>':'';
+        const port=pattern?'nodename="mask"':`value="${opacity}, ${opacity}, ${opacity}"`;
+        const xml=`<materialx version="1.39" stratumBlend="${mode}" stratumOpacityCutoff="${cutoff}" stratumTwoSided="${twoSided}">
+          ${graph}<standard_surface name="surface" type="surfaceshader">
+            <input name="base" type="float" value="0"/><input name="specular" type="float" value="0"/>
+            <input name="emission" type="float" value="1"/><input name="emission_color" type="color3" value="${emission}"/>
+            <input name="opacity" type="color3" ${port}/>
+          </standard_surface><surfacematerial name="material" type="material"><input name="surfaceshader" type="surfaceshader" nodename="surface"/></surfacematerial></materialx>`;
+        await asset('materialxSave',{id,xml,expectedXml:originalXml});
+      }
+      const assign=async(entity,id)=>world('component',{id:entity,key:'mesh',action:'update',values:{materialAsset:id}});
+      const countShadow=(without,withShadow)=>{
+        let n=0;
+        for(let i=0;i<without.pixels.length;i+=4){
+          const b=without.pixels[i],g=without.pixels[i+1],r=without.pixels[i+2];
+          if(b>g+9&&g>r+20&&g-withShadow.pixels[i+1]>15&&b-withShadow.pixels[i]>15)n++;
+        }
+        return n;
+      };
+      const cutout=await createSurface({pattern:true});
+      await world('component',{id:caster.affected,key:'mesh',action:'update',values:{primitive:'plane'}});
+      await world('transform',{id:caster.affected,scale:[.22,.22,1]});
+      await assign(caster.affected,cutout);
+      await setSurface(cutout,{mode:'opaque',pattern:true});
+      const solidPlane=await photograph(0,'mx-mask-solid');
+      const solidPlaneShadow=await photograph(1024,'mx-mask-solid-shadow');
+      const fullShadow=countShadow(solidPlane,solidPlaneShadow);
+      await setSurface(cutout,{pattern:true});
+      const patterned=await photograph(0,'mx-mask-color');
+      const shadowPattern=await photograph(1024,'mx-mask-shadow');
+      const cutShadow=countShadow(patterned,shadowPattern);
+      assert.ok(cutShadow>150&&cutShadow<fullShadow*.8,`Cutout must cast a partial shadow. Masked ${cutShadow}, solid ${fullShadow}`);
+      await setSurface(cutout,{opacity:.2,cutoff:.8});
+      const hidden=await photograph(0,'mx-mask-hidden');
+      const hiddenShadow=await photograph(1024,'mx-mask-hidden-shadow');
+      assert.ok(countShadow(hidden,hiddenShadow)<50,'Discarded material must not cast a solid shadow');
+      assert.ok(sceneChange(patterned,hidden)>.005,'Mask also affects camera visibility and depth');
+
+      await world('clear');
+      const red=await createSurface({mode:'translucent',opacity:.6});
+      const blue=await createSurface({mode:'translucent',opacity:.6,emission:'0, 0, 1'});
+      const firstPlane=await world('create',{name:'Near transparent plane',primitive:'plane'});
+      const secondPlane=await world('create',{name:'Far transparent plane',primitive:'plane'});
+      await assign(firstPlane.affected,red);await assign(secondPlane.affected,blue);
+      const planeAt=(id,z)=>world('transform',{id,position:[100,0,z],scale:[.45,.45,1]});
+      await planeAt(firstPlane.affected,100);await planeAt(secondPlane.affected,20);
+      const pixel=shot=>{
+        const at=(Math.floor(shot.crop.height*.5)*shot.crop.width+Math.floor(shot.crop.width*.5))*4;
+        return [shot.pixels[at+2],shot.pixels[at+1],shot.pixels[at]];
+      };
+      const redOnTop=pixel(await photograph(0,'mx-alpha-red-near'));
+      await planeAt(secondPlane.affected,150);
+      const blueOnTop=pixel(await photograph(0,'mx-alpha-blue-near'));
+      assert.ok(redOnTop[0]>redOnTop[2]+15&&blueOnTop[2]>blueOnTop[0]+15,`Transparent sorting must follow depth, not creation order: ${redOnTop} / ${blueOnTop}`);
+      await setSurface(red,{mode:'additive',opacity:.6});
+      await planeAt(firstPlane.affected,200);
+      const additive=pixel(await photograph(0,'mx-additive'));
+      assert.ok(additive[0]>90&&additive[2]>Math.max(redOnTop[2]+15,90),`Additive material must add without dimming the background: ${additive}`);
+      await world('destroy',{id:secondPlane.affected});
+      await setSurface(red,{mode:'opaque'});
+      await world('transform',{id:firstPlane.affected,rotation:[1,0,0,0]});
+      const single=pixel(await photograph(0,'mx-backface-culled'));
+      await setSurface(red,{mode:'opaque',twoSided:true});
+      const double=pixel(await photograph(0,'mx-backface-two-sided'));
+      assert.ok(double[0]>single[0]+45&&double[0]>double[2]+40,`Two Sided must draw the reverse face: ${single} / ${double}`);
+      console.log(`PASS ${ready.graphicsApi} cutout color and shadow, sorted translucency, additive blending and two-sided drawing`,{cutShadow,redOnTop,blueOnTop,additive});
     }
     await bridge.close();
     assert.equal(bridge.child.exitCode,0);

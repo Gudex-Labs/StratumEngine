@@ -343,6 +343,21 @@ async function run() {
     const parameter=await assets.native('materialxRead',{id:linked.id});
     assert.match(parameter.xml,/uiname="Brick roughness"/);
     assert.equal((parameter.xml.match(/nodename="parameter"/g)||[]).length,2,'Two inputs share one named parameter');
+    await click('Surface');
+    await choose('Blend Mode','masked');
+    await choose('Opacity texture',brick.id);
+    await press('Two Sided');
+    await click('Save & Preview');
+    await until(async()=>/document saved/.test(await status()),'The cutout settings did not save');
+    const cutout=await assets.native('materialxRead',{id:linked.id});
+    assert.match(cutout.xml,/stratumBlend="masked"/);
+    assert.match(cutout.xml,/stratumTwoSided="true"/);
+    assert.match(cutout.xml,/name="opacity" type="color3" nodename="stratum_opacity_data"/);
+    const cutoutReport=await assets.native('materialxGenerate',{id:linked.id});
+    assert.equal(cutoutReport.previewCompatibility.standardSurface,true);
+    assert.equal(cutoutReport.renderState.cutoff,.5);
+    assert.match(cutoutReport.openGL.fragment,/outAlpha < u_alphaThreshold/);
+    await click('Graph');
     if(process.env.STRATUM_MX_TEST_CAPTURE){
       await click('Parameters');
       await choose('Preview shading','lit');

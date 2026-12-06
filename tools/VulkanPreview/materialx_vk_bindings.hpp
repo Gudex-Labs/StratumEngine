@@ -83,6 +83,7 @@ inline std::vector<uint8_t> uniformBytes(const SpvReflectBlockVariable& block,co
         else if(key=="u_envRadianceMips")putValue(bytes,m.offset,static_cast<int32_t>(draw.environment.radiance_mips));
         else if(key=="u_envRadianceSamples")putValue(bytes,m.offset,static_cast<int32_t>(draw.environment.samples));
         else if(key=="u_envLightIntensity")putValue(bytes,m.offset,draw.environment.intensity);
+        else if(key=="u_alphaThreshold")putValue(bytes,m.offset,draw.render.blend==STRATUM_MX_MASKED?draw.render.cutoff:0.f);
         else if(key=="u_refractionTwoSided")putValue(bytes,m.offset,int32_t{0});
         else if(key=="u_numActiveLightSources"){check(m.size>=4,"MaterialX active light layout");putValue(bytes,m.offset,int32_t{1});}
         else if(key=="u_lightData"){

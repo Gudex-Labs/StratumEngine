@@ -10,7 +10,8 @@ struct MxPipeline {
     std::unique_ptr<mxvk::Reflection> vertexInfo,fragmentInfo;
     std::vector<MxBinding> bindings;
     VkDescriptorSetLayout setLayout{};VkPipelineLayout layout{};VkDescriptorPool pool{};
-    VkDescriptorSet set{};VkPipeline pipeline{};
+    VkDescriptorSet set{};VkPipeline pipeline{},mirrored{},maskShadow{};
+    StratumMxRenderState render{};
     bool sceneLighting{};
 };
 std::unique_ptr<MxPipeline> mxPipeline_;
@@ -20,6 +21,8 @@ std::vector<uint32_t> mxIndexData_;
 bool mxRendering_=false;
 void freeMxPipeline(MxPipeline& p) noexcept {
     if(p.pipeline)vkDestroyPipeline(device_,p.pipeline,nullptr);
+    if(p.mirrored)vkDestroyPipeline(device_,p.mirrored,nullptr);
+    if(p.maskShadow)vkDestroyPipeline(device_,p.maskShadow,nullptr);
     if(p.pool)vkDestroyDescriptorPool(device_,p.pool,nullptr);
     if(p.layout)vkDestroyPipelineLayout(device_,p.layout,nullptr);
     if(p.setLayout)vkDestroyDescriptorSetLayout(device_,p.setLayout,nullptr);
@@ -32,9 +35,9 @@ void freeMx() noexcept {
 VkShaderModule mxShader(const std::vector<uint32_t>& words){
     auto info=vkinfo<VkShaderModuleCreateInfo>(VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);info.codeSize=words.size()*4;info.pCode=words.data();VkShaderModule module{};VK(vkCreateShaderModule(device_,&info,nullptr,&module));return module;
 }
-std::unique_ptr<MxPipeline> buildMxPipeline(const std::string& vertex,const std::string& fragment,bool previewResources=true){
-    auto p=std::make_unique<MxPipeline>();p->vertex=vertex;p->fragment=fragment;
-    VkShaderModule vs{},fs{};
+std::unique_ptr<MxPipeline> buildMxPipeline(const std::string& vertex,const std::string& fragment,StratumMxRenderState state,bool previewResources=true){
+    auto p=std::make_unique<MxPipeline>();p->vertex=vertex;p->fragment=fragment;p->render=state;
+    VkShaderModule vs{},fs{},shadowVs{},shadowFs{};
     try{
         const auto v=mxvk::compile(vertex,shaderc_vertex_shader),f=mxvk::compile(fragment,shaderc_fragment_shader);
         p->vertexInfo=std::make_unique<mxvk::Reflection>(v);p->fragmentInfo=std::make_unique<mxvk::Reflection>(f);
@@ -63,7 +66,11 @@ std::unique_ptr<MxPipeline> buildMxPipeline(const std::string& vertex,const std:
         auto dl=vkinfo<VkDescriptorSetLayoutCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO);dl.bindingCount=static_cast<uint32_t>(layouts.size());dl.pBindings=layouts.data();VK(vkCreateDescriptorSetLayout(device_,&dl,nullptr,&p->setLayout));
         const std::array setLayouts{p->setLayout,descriptorLayout_};
         auto pl=vkinfo<VkPipelineLayoutCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO);
-        pl.setLayoutCount=p->sceneLighting?2u:1u;pl.pSetLayouts=setLayouts.data();VK(vkCreatePipelineLayout(device_,&pl,nullptr,&p->layout));
+        pl.setLayoutCount=p->sceneLighting?2u:1u;pl.pSetLayouts=setLayouts.data();
+        const bool maskCaster=state.blend==STRATUM_MX_MASKED&&!previewResources;
+        const VkPushConstantRange shadowTransform{VK_SHADER_STAGE_VERTEX_BIT,0,64};
+        if(maskCaster){pl.pushConstantRangeCount=1;pl.pPushConstantRanges=&shadowTransform;}
+        VK(vkCreatePipelineLayout(device_,&pl,nullptr,&p->layout));
         if(previewResources){
         std::vector<VkDescriptorPoolSize> sizes;if(uniformCount)sizes.push_back({VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,uniformCount});if(textureCount)sizes.push_back({VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,textureCount});
         auto dp=vkinfo<VkDescriptorPoolCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO);dp.maxSets=1;dp.poolSizeCount=static_cast<uint32_t>(sizes.size());dp.pPoolSizes=sizes.data();VK(vkCreateDescriptorPool(device_,&dp,nullptr,&p->pool));
@@ -94,16 +101,48 @@ std::unique_ptr<MxPipeline> buildMxPipeline(const std::string& vertex,const std:
         auto vi=vkinfo<VkPipelineVertexInputStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO);vi.vertexBindingDescriptionCount=1;vi.pVertexBindingDescriptions=&binding;vi.vertexAttributeDescriptionCount=static_cast<uint32_t>(attrs.size());vi.pVertexAttributeDescriptions=attrs.data();
         auto ia=vkinfo<VkPipelineInputAssemblyStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO);ia.topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
         auto viewport=vkinfo<VkPipelineViewportStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO);viewport.viewportCount=1;viewport.scissorCount=1;
-        auto raster=vkinfo<VkPipelineRasterizationStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO);raster.polygonMode=VK_POLYGON_MODE_FILL;raster.cullMode=VK_CULL_MODE_NONE;raster.frontFace=VK_FRONT_FACE_COUNTER_CLOCKWISE;raster.lineWidth=1;
+        auto raster=vkinfo<VkPipelineRasterizationStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO);raster.polygonMode=VK_POLYGON_MODE_FILL;raster.cullMode=state.two_sided?VK_CULL_MODE_NONE:VK_CULL_MODE_BACK_BIT;raster.frontFace=VK_FRONT_FACE_COUNTER_CLOCKWISE;raster.lineWidth=1;
         auto ms=vkinfo<VkPipelineMultisampleStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO);ms.rasterizationSamples=samples_;
-        auto depth=vkinfo<VkPipelineDepthStencilStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO);depth.depthTestEnable=depth.depthWriteEnable=VK_TRUE;depth.depthCompareOp=VK_COMPARE_OP_LESS;depth.maxDepthBounds=1;
+        auto depth=vkinfo<VkPipelineDepthStencilStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO);depth.depthTestEnable=VK_TRUE;depth.depthWriteEnable=mxpass::blended(state.blend)?VK_FALSE:VK_TRUE;depth.depthCompareOp=VK_COMPARE_OP_LESS;depth.maxDepthBounds=1;
         VkPipelineColorBlendAttachmentState blend{};blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT|VK_COLOR_COMPONENT_A_BIT;
+        if(mxpass::blended(state.blend)){
+            blend.blendEnable=VK_TRUE;blend.srcColorBlendFactor=VK_BLEND_FACTOR_ONE;
+            blend.dstColorBlendFactor=state.blend==STRATUM_MX_ADDITIVE?VK_BLEND_FACTOR_ONE:VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+            blend.colorBlendOp=blend.alphaBlendOp=VK_BLEND_OP_ADD;
+            blend.srcAlphaBlendFactor=VK_BLEND_FACTOR_ZERO;blend.dstAlphaBlendFactor=VK_BLEND_FACTOR_ONE;
+        }
         auto cb=vkinfo<VkPipelineColorBlendStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO);cb.attachmentCount=1;cb.pAttachments=&blend;
         const std::array<VkDynamicState,2> dynamic{VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR};auto ds=vkinfo<VkPipelineDynamicStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO);ds.dynamicStateCount=static_cast<uint32_t>(dynamic.size());ds.pDynamicStates=dynamic.data();
         auto ci=vkinfo<VkGraphicsPipelineCreateInfo>(VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO);ci.stageCount=2;ci.pStages=stages.data();ci.pVertexInputState=&vi;ci.pInputAssemblyState=&ia;ci.pViewportState=&viewport;ci.pRasterizationState=&raster;ci.pMultisampleState=&ms;ci.pDepthStencilState=&depth;ci.pColorBlendState=&cb;ci.pDynamicState=&ds;ci.layout=p->layout;ci.renderPass=pass_;
         VK(vkCreateGraphicsPipelines(device_,VK_NULL_HANDLE,1,&ci,nullptr,&p->pipeline));
+        if(!state.two_sided&&!previewResources){
+            raster.frontFace=VK_FRONT_FACE_CLOCKWISE;
+            VK(vkCreateGraphicsPipelines(device_,VK_NULL_HANDLE,1,&ci,nullptr,&p->mirrored));
+        }
+        if(maskCaster){
+            auto maskVertex=vertex,maskFragment=fragment;
+            const std::string_view cameraVP="u_viewProjectionMatrix * hPositionWorld";
+            const auto transform=maskVertex.find(cameraVP);
+            require(transform!=std::string::npos,"MaterialX cutout shadow projection changed");
+            maskVertex.replace(transform,cameraVP.size(),"stratumShadowTransform.viewProjection * hPositionWorld");
+            const auto version=maskVertex.find('\n'),fragmentVersion=maskFragment.find('\n');
+            require(version!=std::string::npos&&fragmentVersion!=std::string::npos,"Missing MaterialX GLSL version");
+            maskVertex.insert(version+1,"layout(push_constant) uniform ShadowTransform { mat4 viewProjection; } stratumShadowTransform;\n");
+            maskFragment.insert(fragmentVersion+1,"#define STRATUM_MASK_SHADOW_PASS\n");
+            shadowVs=mxShader(mxvk::compile(maskVertex,shaderc_vertex_shader));
+            shadowFs=mxShader(mxvk::compile(maskFragment,shaderc_fragment_shader));
+            stages[0].module=shadowVs;stages[1].module=shadowFs;
+            raster.cullMode=VK_CULL_MODE_NONE;
+            ms.rasterizationSamples=VK_SAMPLE_COUNT_1_BIT;
+            cb.attachmentCount=0;cb.pAttachments=nullptr;ci.renderPass=shadowPass_;
+            VK(vkCreateGraphicsPipelines(device_,VK_NULL_HANDLE,1,&ci,nullptr,&p->maskShadow));
+            vkDestroyShaderModule(device_,shadowVs,nullptr);vkDestroyShaderModule(device_,shadowFs,nullptr);
+        }
         vkDestroyShaderModule(device_,vs,nullptr);vkDestroyShaderModule(device_,fs,nullptr);return p;
-    }catch(...){if(vs)vkDestroyShaderModule(device_,vs,nullptr);if(fs)vkDestroyShaderModule(device_,fs,nullptr);freeMxPipeline(*p);throw;}
+    }catch(...){if(vs)vkDestroyShaderModule(device_,vs,nullptr);if(fs)vkDestroyShaderModule(device_,fs,nullptr);if(shadowVs)vkDestroyShaderModule(device_,shadowVs,nullptr);if(shadowFs)vkDestroyShaderModule(device_,shadowFs,nullptr);freeMxPipeline(*p);throw;}
+}
+static bool mxPipelineState(const MxPipeline& pipeline,StratumMxRenderState render){
+    return pipeline.render.blend==render.blend&&pipeline.render.two_sided==render.two_sided;
 }
 void updateMxResources(const mxvk::Json& report,const MxCapture& draw){
     auto& p=*mxPipeline_;const auto& vk=report.at("vulkan");
@@ -165,11 +204,11 @@ void freeMxScene() noexcept {
     for(auto& pipeline:mxScenePipelines_)freeMxPipeline(*pipeline);
     mxScenePipelines_.clear();mxSceneDirty_=true;mxSceneExecuted_=mxSceneFailed_=0;
 }
-MxPipeline* sceneMxProgram(const mxvk::Json& report){
+MxPipeline* sceneMxProgram(const mxvk::Json& report,StratumMxRenderState render){
     const auto& vk=report.at("vulkan");const auto vertex=vk.at("vertex").get<std::string>(),fragment=vk.at("fragment").get<std::string>();
-    for(auto& p:mxScenePipelines_)if(p->vertex==vertex&&p->fragment==fragment)return p.get();
+    for(auto& p:mxScenePipelines_)if(p->vertex==vertex&&p->fragment==fragment&&mxPipelineState(*p,render))return p.get();
     require(mxScenePipelines_.size()<64,"MaterialX scene pipeline budget exceeded");
-    auto p=buildMxPipeline(vertex,fragment,false);auto* result=p.get();
+    auto p=buildMxPipeline(vertex,fragment,render,false);auto* result=p.get();
     try{mxScenePipelines_.push_back(std::move(p));}catch(...){if(p)freeMxPipeline(*p);throw;}
     ++mxSceneCompiles_;return result;
 }
@@ -178,6 +217,7 @@ void updateSceneMxUniforms(MxSceneInstance& instance,const MxSceneDraw& packet){
     // Pass a lightweight view instead of copying all captured geometry each frame.
     MxCapture pose;pose.model=packet.draw.model;pose.vp=batch_.vp;pose.eye=batch_.cameraEye;pose.light=batch_.sun;
     pose.environment=packet.draw.environment;
+    pose.render=packet.draw.render;
     const auto& vk=packet.report->at("vulkan");
     for(size_t i=0;i<instance.uniforms.size();++i){auto& buffer=instance.uniforms[i];if(!buffer.handle)continue;
         const auto& b=instance.program->bindings[i];const auto& stage=vk.at(b.stage==VK_SHADER_STAGE_VERTEX_BIT?"vertexInterface":"fragmentInterface");
@@ -186,7 +226,7 @@ void updateSceneMxUniforms(MxSceneInstance& instance,const MxSceneDraw& packet){
     }
 }
 void createSceneMxInstance(MxSceneInstance& instance,const MxSceneDraw& packet){
-    auto* p=sceneMxProgram(*packet.report);instance.program=p;
+    auto* p=sceneMxProgram(*packet.report,packet.draw.render);instance.program=p;
     uint32_t uniformCount=0,textureCount=0;
     for(const auto& binding:p->bindings){if(binding.reflected->descriptor_type==SPV_REFLECT_DESCRIPTOR_TYPE_UNIFORM_BUFFER)++uniformCount;else ++textureCount;}
     std::vector<VkDescriptorPoolSize> sizes;if(uniformCount)sizes.push_back({VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,uniformCount});if(textureCount)sizes.push_back({VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,textureCount});
@@ -213,7 +253,7 @@ void prepareSceneMx(){
         for(auto& instance:mxSceneInstances_)freeMxSceneInstance(instance);
         mxSceneInstances_.clear();
         for(auto it=mxScenePipelines_.begin();it!=mxScenePipelines_.end();){
-            const bool used=std::ranges::any_of(batch_.mxDraws,[&](const auto& packet){const auto& vk=packet.report->at("vulkan");return vk.at("vertex")==(*it)->vertex&&vk.at("fragment")==(*it)->fragment;});
+            const bool used=std::ranges::any_of(batch_.mxDraws,[&](const auto& packet){const auto& vk=packet.report->at("vulkan");return vk.at("vertex")==(*it)->vertex&&vk.at("fragment")==(*it)->fragment&&mxPipelineState(**it,packet.draw.render);});
             if(used){++it;continue;}freeMxPipeline(**it);it=mxScenePipelines_.erase(it);
         }
         mxSceneInstances_.resize(batch_.mxDraws.size());
@@ -227,13 +267,17 @@ void prepareSceneMx(){
     mxSceneExecuted_=0;mxSceneFailed_=batch_.mxRejected;
     for(const auto& instance:mxSceneInstances_)if(instance.program)++mxSceneExecuted_;else ++mxSceneFailed_;
 }
-bool recordSceneMx(int32_t index){
+bool recordSceneMx(int32_t index,const Mat4* shadowVP=nullptr){
     if(index<0||static_cast<size_t>(index)>=mxSceneInstances_.size())return false;
     const auto& instance=mxSceneInstances_[index];if(!instance.program)return false;
     const auto& p=*instance.program;const VkDeviceSize zero=0;
-    vkCmdBindPipeline(cmd_,VK_PIPELINE_BIND_POINT_GRAPHICS,p.pipeline);
+    const bool mirrored=Determinant(LinearPart(batch_.mxDraws[index].draw.model))<0;
+    const auto pipeline=shadowVP?p.maskShadow:mirrored&&p.mirrored?p.mirrored:p.pipeline;
+    if(!pipeline)return false;
+    vkCmdBindPipeline(cmd_,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
     vkCmdBindDescriptorSets(cmd_,VK_PIPELINE_BIND_POINT_GRAPHICS,p.layout,0,1,&instance.set,0,nullptr);
-    if(p.sceneLighting)vkCmdBindDescriptorSets(cmd_,VK_PIPELINE_BIND_POINT_GRAPHICS,p.layout,1,1,&descriptor_,0,nullptr);
+    if(p.sceneLighting&&!shadowVP)vkCmdBindDescriptorSets(cmd_,VK_PIPELINE_BIND_POINT_GRAPHICS,p.layout,1,1,&descriptor_,0,nullptr);
+    if(shadowVP)vkCmdPushConstants(cmd_,p.layout,VK_SHADER_STAGE_VERTEX_BIT,0,64,shadowVP->data());
     vkCmdBindVertexBuffers(cmd_,0,1,&instance.vertices.handle,&zero);vkCmdBindIndexBuffer(cmd_,instance.indices.handle,0,VK_INDEX_TYPE_UINT32);
     vkCmdDrawIndexed(cmd_,instance.count,1,0,0,0);return true;
 }

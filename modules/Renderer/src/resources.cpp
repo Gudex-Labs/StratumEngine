@@ -165,7 +165,7 @@ StratumResult Device::mx_program(const StratumMxProgramDesc* d,StratumRenderHand
         char name[256]{};GLsizei length{};GLint size{};GLenum type{};gl_.GetActiveUniform(id,i,sizeof(name),&length,&size,&type,name);
         const std::string_view key(name,static_cast<size_t>(length));
         if(key.starts_with("u_")){
-            constexpr std::array known{"u_worldMatrix","u_viewProjectionMatrix","u_worldInverseTransposeMatrix","u_viewPosition","u_numActiveLightSources","u_lightData[0].type","u_lightData[0].direction","u_lightData[0].color","u_lightData[0].intensity","u_envMatrix","u_envRadiance","u_envIrradiance","u_envRadianceMips","u_envRadianceSamples","u_envLightIntensity","u_refractionTwoSided"};
+            constexpr std::array known{"u_worldMatrix","u_viewProjectionMatrix","u_worldInverseTransposeMatrix","u_viewPosition","u_numActiveLightSources","u_lightData[0].type","u_lightData[0].direction","u_lightData[0].color","u_lightData[0].intensity","u_envMatrix","u_envRadiance","u_envIrradiance","u_envRadianceMips","u_envRadianceSamples","u_envLightIntensity","u_refractionTwoSided","u_alphaThreshold"};
             if(std::ranges::find(known,key)==known.end())throw std::invalid_argument("Unsupported MaterialX private runtime uniform");
         }
         switch(type){
@@ -192,6 +192,7 @@ StratumResult Device::mx_program(const StratumMxProgramDesc* d,StratumRenderHand
     // MaterialX FIS environment uniforms, shared with the Vulkan reflection path.
     p.mx_env_matrix=loc("u_envMatrix");p.mx_env_mips=loc("u_envRadianceMips");
     p.mx_env_samples=loc("u_envRadianceSamples");p.mx_env_intensity=loc("u_envLightIntensity");
+    p.mx_cutoff=loc("u_alphaThreshold");
     gl_.ProgramUniform1i(id,loc("u_refractionTwoSided"),0);
     p.materialx=true;p.mx_texture_count=d->texture_count;
     if(!check("Link MaterialX ShaderGen program"))return STRATUM_FAILED;

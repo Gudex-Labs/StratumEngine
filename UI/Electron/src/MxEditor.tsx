@@ -1,6 +1,6 @@
 import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {fields,readSurface,editSurface} from './mx-surface.mjs';
+import {fields,readSurface,editSurface,readRendering,editRendering} from './mx-surface.mjs';
 import {MxGraphEditor} from './MxGraphEditor';
 import type {GraphTexture} from './MxGraphEditor';
 import {materialChannelPreview, useNonMetalSurface, type Definition} from './mx-graph';
@@ -44,7 +44,7 @@ function Editor({initial}:{initial:Init}){
  const orbit=useRef<ReturnType<typeof latestRunner<OrbitRequest,{frame:Frame;source:string}>>|undefined>(undefined);
  const orbitInFlight=useRef<Promise<unknown>|undefined>(undefined);
  const [environmentRevision,refreshEnvironment]=useState(0),renderedEnvironment=useRef(0);
- const model=useMemo(()=>{try{return {values:readSurface(xml),error:''}}catch(e){return {values:undefined,error:String(e)}}},[xml]);
+ const model=useMemo(()=>{try{return {values:readSurface(xml),render:readRendering(xml),error:''}}catch(e){return {values:undefined,error:String(e)}}},[xml]);
  useEffect(()=>{void api('dirty',dirty).catch(e=>setError(String(e)))},[dirty]);
  function previewRequest(source:string,p:string,c:typeof initialCamera,mode:PreviewMode,stage:boolean,previewDraft:boolean):PreviewRequest{
   const draft=mode==='lit'?(previewDraft?source:undefined):materialChannelPreview(source,mode);
@@ -110,6 +110,7 @@ function Editor({initial}:{initial:Init}){
   if(key==='z'||key==='y'){e.preventDefault();history(key==='y'||e.shiftKey);}
  };window.addEventListener('keydown',listener);return()=>window.removeEventListener('keydown',listener)},[xml,saved,primitive,camera,history,previewMode,studioStage]);
  function change(key:string,op:'value'|'map'|'strength',value:string){try{setXml(editSurface(xml,key,op,value));setError('')}catch(e){setError(String(e))}}
+ function changeRendering(key:string,value:string|boolean){try{setXml(editRendering(xml,key,value));setError('')}catch(e){setError(String(e))}}
  function selectPrimitive(p:string){setPrimitive(p);void run(false,p)}
  function mapChange(name:string,value:string){const current=model.values?.[name];if(current?.custom&&!window.confirm('Replace this existing graph connection? Other nodes will be preserved.'))return;change(name,'map',value)}
  function orbitTo(next:typeof initialCamera){
@@ -162,9 +163,19 @@ function Editor({initial}:{initial:Init}){
    <section className="mxg-error" role="status">{catalogError||'Loading MaterialX nodes…'}{catalogError&&
      <button onClick={()=>setCatalogAttempt(value=>value+1)}>Retry</button>}</section>):
  <aside className="te-details mx-details"><div className="te-panel-title">{tab==='surface'?'Standard Surface':'Native document'}<span>{dirty?'Unsaved':'Saved'}</span></div>
- {tab==='xml'?<><p className="te-help">Edit native MaterialX XML. The asset service validates the document and texture IDs before saving. No legacy graph compiler is used.</p><textarea aria-label="MaterialX XML" className="mx-xml" spellCheck={false} value={xml} disabled={busy} onChange={e=>setXml(e.target.value)}/></>:model.values?fields.map(f=>{const v=model.values![f.name];return <section className="mx-field" key={f.name}><h3>{f.label}</h3>
+ {tab==='xml'?<><p className="te-help">Edit native MaterialX XML. The asset service validates the document and texture IDs before saving. No legacy graph compiler is used.</p><textarea aria-label="MaterialX XML" className="mx-xml" spellCheck={false} value={xml} disabled={busy} onChange={e=>setXml(e.target.value)}/></>:model.values&&model.render?<><section className="mx-field"><h3>Rendering</h3>
+  <label className="te-property"><span>Blend Mode</span><select aria-label="Blend Mode" disabled={busy} value={model.render.mode} onChange={e=>changeRendering('mode',e.target.value)}>
+   <option value="auto">Automatic ({model.render.automatic})</option><option value="opaque">Opaque</option><option value="masked">Masked</option><option value="translucent">Translucent</option><option value="additive">Additive</option>
+  </select></label>
+  {model.render.mode==='masked'&&<label className="te-property"><span>Opacity Cutoff</span><input aria-label="Opacity Cutoff" type="number" min="0" max="1" step="0.01" disabled={busy}
+   value={model.render.cutoff} onChange={e=>{if(e.target.value)changeRendering('cutoff',e.target.value)}}/></label>}
+  <label className="te-property"><span>Two Sided</span><input aria-label="Two Sided" type="checkbox" checked={model.render.twoSided} disabled={busy} onChange={e=>changeRendering('twoSided',e.target.checked)}/></label>
+ </section>{fields.map(f=>{const v=model.values![f.name];return <section className="mx-field" key={f.name}><h3>{f.label}</h3>
  {f.type==='float'&&<label className="te-property"><span>Value</span><input aria-label={f.label+' value'} type="number" step="0.01" min="0" max="1" value={v.connected?'':v.value} disabled={busy||!!v.connected} onChange={e=>{if(e.target.value!=='')change(f.name,'value',e.target.value)}}/></label>}
- {f.type==='color3'&&<label className="te-property"><span>Color</span><input aria-label={f.label+' color'} type="color" value={v.connected?'#ffffff':hex(v.value)} disabled={busy||!!v.connected} onChange={e=>change(f.name,'value',[1,3,5].map(i=>toLinear(parseInt(e.target.value.slice(i,i+2),16)/255).toFixed(5)).join(', '))}/></label>}
+ {f.type==='color3'&&f.name!=='opacity'&&<label className="te-property"><span>Color</span><input aria-label={f.label+' color'} type="color" value={v.connected?'#ffffff':hex(v.value)} disabled={busy||!!v.connected} onChange={e=>change(f.name,'value',[1,3,5].map(i=>toLinear(parseInt(e.target.value.slice(i,i+2),16)/255).toFixed(5)).join(', '))}/></label>}
+ {f.name==='opacity'&&<label className="te-property"><span>Coverage</span><input aria-label="Opacity value" type="number" min="0" max="1" step="0.01" disabled={busy||!!v.connected}
+  value={v.connected?'':Number((v.value.split(',').reduce((sum,value)=>sum+Number(value),0)/3).toFixed(4))}
+  onChange={e=>{if(e.target.value)change(f.name,'value',Array(3).fill(e.target.value).join(', '))}}/></label>}
  {f.map&&<label className="te-property"><span>Texture map</span><select aria-label={f.label+' texture'} disabled={busy} value={v.custom?'__custom':v.texture} onChange={e=>mapChange(f.name,e.target.value)}><option value="">None (constant)</option>{v.custom&&<option value="__custom" disabled>Custom connection: {v.connected}</option>}{v.texture&&!textures.some(t=>t.id===v.texture)&&<option value={v.texture}>Missing texture</option>}{textures.map(t=><option key={t.id} value={t.id}>{t.path} · {t.texture?.format===1?'sRGB':t.texture?.format===2?'Linear':'HDR'}</option>)}</select></label>}
  {v.connected&&<small className="mx-link">Connected: {v.connected}{v.custom?' · custom graph':''}</small>}
  {f.name==='metalness'&&(v.connected||Number(v.value)>0)&&<div className="mx-surface-action">
@@ -175,8 +186,8 @@ function Editor({initial}:{initial:Init}){
   </button>
  </div>}
  {f.name==='normal'&&v.texture&&<label className="te-property"><span>Normal Strength</span><input aria-label="Normal Strength" type="number" min="0" max="4" step="0.1" disabled={busy||v.strengthConnected} value={v.strength} onChange={e=>{if(e.target.value!=='')change(f.name,'strength',e.target.value)}}/></label>}
- {f.map&&v.texture&&['metalness','specular','specular_roughness','normal'].includes(f.name)&&textures.find(t=>t.id===v.texture)?.texture?.format===1&&<small className="mx-link">Sampled as linear data in this slot.</small>}
- </section>}):<p className="te-error">{model.error}</p>}
+ {f.map&&v.texture&&['metalness','specular','specular_roughness','normal','opacity'].includes(f.name)&&textures.find(t=>t.id===v.texture)?.texture?.format===1&&<small className="mx-link">Sampled as linear data in this slot.</small>}
+ </section>})}</>:<p className="te-error">{model.error}</p>}
  </aside>}</main><footer className={error?'te-error':''}><span role={error?'alert':undefined}>{error||(busy?'Rendering…':dirty?(previewSource===xml?'Previewing unsaved changes':'Preview out of date · Refresh Preview'):'MaterialX document saved')}</span><span className="mx-footer-note">Standard Surface</span></footer></div>
 }
 const root=createRoot(document.getElementById('root')!);api('get').then(a=>root.render(<Editor initial={a as Init}/>)).catch(e=>root.render(<div className="te-error">{String(e)}</div>));

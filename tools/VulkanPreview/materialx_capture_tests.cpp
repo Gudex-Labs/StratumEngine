@@ -125,18 +125,25 @@ int main(int argc,char** argv){try{
  sceneCapture(lib,report);
  std::cout<<"PASS MaterialX native capture: independent images, tangent basis, cache, revision, camera rejection\n";
 #ifdef STRATUM_MX_REFLECTION_TEST
- unsigned samplers=0,blocks=0;bool metal=false,strength=false;
+ unsigned samplers=0,blocks=0;bool metal=false,strength=false,cascadeBuffer=false,cascadeMap=false;
  for(const auto stage:{shaderc_vertex_shader,shaderc_fragment_shader}){
   const bool vert=stage==shaderc_vertex_shader;const auto& vk=report.at("vulkan");const auto& stageInterface=vk.at(vert?"vertexInterface":"fragmentInterface");
   const auto words=mxvk::compile(vk.at(vert?"vertex":"fragment").get<std::string>(),stage);mxvk::Reflection reflected(words);
   for(const auto* b:reflected.bindings()){
-   check(b->set==0&&b->count==1,"Reflected descriptor set/count");
+   check(b->count==1,"Reflected descriptor count");
+   if(b->set==1){
+    check(!vert,"Cascade resources are fragment-only");
+    if(b->binding==1){check(b->descriptor_type==SPV_REFLECT_DESCRIPTOR_TYPE_UNIFORM_BUFFER&&b->block.size==448,"Reflected cascade block");cascadeBuffer=true;}
+    else{check(b->binding==2&&b->descriptor_type==SPV_REFLECT_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER&&b->image.dim==SpvDim2D&&b->image.arrayed,"Reflected cascade array");cascadeMap=true;}
+    continue;
+   }
+   check(b->set==0,"Reflected MaterialX descriptor set");
    if(b->descriptor_type==SPV_REFLECT_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER){const auto resource=mxvk::imageFor(report,stageInterface,mxvk::name(b->name),first);check(resource==first.samplers.at(b->name),"Reflected sampler resolves stable ID");++samplers;}
    else if(b->descriptor_type==SPV_REFLECT_DESCRIPTOR_TYPE_UNIFORM_BUFFER){++blocks;const auto bytes=mxvk::uniformBytes(b->block,stageInterface,first);for(uint32_t i=0;i<b->block.member_count;++i){const auto& m=b->block.members[i];const auto name=mxvk::name(m.name);if(name=="surface_metalness"||name=="normal_map_scale"){float v{};std::memcpy(&v,bytes.data()+m.offset,4);check(std::abs(v-(name=="surface_metalness"?.7f:.8f))<.0001f,"Reflected MaterialX value offset");metal|=name=="surface_metalness";strength|=name=="normal_map_scale";}}}
    else throw std::runtime_error("Unexpected reflected descriptor");
   }
  }
- check(samplers==5&&blocks==4&&metal&&strength,"Expected three authored textures, two HDR environment maps and four uniform blocks");std::cout<<"PASS real Shaderc/SPIRV-Reflect: five samplers, four uniform blocks and reflected values\n";
+ check(samplers==5&&blocks==4&&metal&&strength&&cascadeBuffer&&cascadeMap,"Expected authored textures, HDR environment, cascades and reflected material values");std::cout<<"PASS real Shaderc/SPIRV-Reflect: material resources, cascaded lighting and reflected values\n";
 #endif
  return 0;
 }catch(const std::exception& e){std::cerr<<"FAIL: "<<e.what()<<'\n';return 1;}}

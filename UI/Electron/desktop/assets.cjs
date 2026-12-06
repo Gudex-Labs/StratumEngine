@@ -118,7 +118,8 @@ class Assets {
              entities.some(id=>!Number.isSafeInteger(id)||id<=0)||new Set(entities).size!==entities.length)
             throw Error('Select up to 64 distinct mesh entities');
           const report=await this.native('materialxGenerate',{id:asset.id});
-          if(report?.previewCompatibility?.opaqueStandardSurface!==true)throw new Error(report?.previewCompatibility?.reason||'Unsupported MaterialX surface');
+          const profile=report?.previewCompatibility;
+          if((profile?.standardSurface??profile?.opaqueStandardSurface)!==true)throw new Error(profile?.reason||'Unsupported MaterialX surface');
           // Preserve local descriptor for Detach. Only the registry-resolved ID is stored.
           return this.levels.action('batch',{edits:entities.map(id=>({command:'component',
             args:{id,key:'mesh',action:'update',values:{materialAsset:asset.id}}}))});
