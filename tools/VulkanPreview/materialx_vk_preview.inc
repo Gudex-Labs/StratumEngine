@@ -11,6 +11,7 @@ struct MxPipeline {
     std::vector<MxBinding> bindings;
     VkDescriptorSetLayout setLayout{};VkPipelineLayout layout{};VkDescriptorPool pool{};
     VkDescriptorSet set{};VkPipeline pipeline{};
+    bool sceneLighting{};
 };
 std::unique_ptr<MxPipeline> mxPipeline_;
 Buffer mxVertices_,mxIndices_;
@@ -41,6 +42,13 @@ std::unique_ptr<MxPipeline> buildMxPipeline(const std::string& vertex,const std:
         uint32_t uniformCount=0,textureCount=0;
         auto collect=[&](mxvk::Reflection& reflected,VkShaderStageFlags stage){
             for(const auto* binding:reflected.bindings()){
+                if(binding&&binding->set==1){
+                    const bool block=binding->binding==1&&binding->descriptor_type==SPV_REFLECT_DESCRIPTOR_TYPE_UNIFORM_BUFFER&&binding->block.size==sizeof(LightingUniform);
+                    const bool atlas=binding->binding==2&&binding->descriptor_type==SPV_REFLECT_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER&&binding->image.dim==SpvDim2D&&binding->image.arrayed;
+                    require(binding->count==1&&stage==VK_SHADER_STAGE_FRAGMENT_BIT&&(block||atlas),"Unsupported MaterialX scene lighting descriptor");
+                    p->sceneLighting=true;
+                    continue;
+                }
                 require(binding&&binding->set==0&&binding->count==1&&binding->binding<64&&seen.insert(binding->binding).second,"Unsupported MaterialX descriptor set or duplicate binding");
                 const auto type=static_cast<VkDescriptorType>(binding->descriptor_type);
                 if(type==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER){++uniformCount;const auto bytes=std::max(binding->block.size,binding->block.padded_size);require(bytes>0&&bytes<=65536&&bytes<=properties_.limits.maxUniformBufferRange,"MaterialX uniform size exceeds device limit");}
@@ -53,7 +61,9 @@ std::unique_ptr<MxPipeline> buildMxPipeline(const std::string& vertex,const std:
         collect(*p->vertexInfo,VK_SHADER_STAGE_VERTEX_BIT);collect(*p->fragmentInfo,VK_SHADER_STAGE_FRAGMENT_BIT);
         require(!layouts.empty()&&textureCount<=STRATUM_MX_TEXTURE_LIMIT&&textureCount<=properties_.limits.maxPerStageDescriptorSamplers&&textureCount<=properties_.limits.maxPerStageDescriptorSampledImages&&textureCount<=properties_.limits.maxDescriptorSetSampledImages&&textureCount<=properties_.limits.maxDescriptorSetSamplers&&uniformCount<=properties_.limits.maxDescriptorSetUniformBuffers&&uniformCount<=properties_.limits.maxPerStageDescriptorUniformBuffers,"MaterialX descriptor budget exceeded");
         auto dl=vkinfo<VkDescriptorSetLayoutCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO);dl.bindingCount=static_cast<uint32_t>(layouts.size());dl.pBindings=layouts.data();VK(vkCreateDescriptorSetLayout(device_,&dl,nullptr,&p->setLayout));
-        auto pl=vkinfo<VkPipelineLayoutCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO);pl.setLayoutCount=1;pl.pSetLayouts=&p->setLayout;VK(vkCreatePipelineLayout(device_,&pl,nullptr,&p->layout));
+        const std::array setLayouts{p->setLayout,descriptorLayout_};
+        auto pl=vkinfo<VkPipelineLayoutCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO);
+        pl.setLayoutCount=p->sceneLighting?2u:1u;pl.pSetLayouts=setLayouts.data();VK(vkCreatePipelineLayout(device_,&pl,nullptr,&p->layout));
         if(previewResources){
         std::vector<VkDescriptorPoolSize> sizes;if(uniformCount)sizes.push_back({VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,uniformCount});if(textureCount)sizes.push_back({VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,textureCount});
         auto dp=vkinfo<VkDescriptorPoolCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO);dp.maxSets=1;dp.poolSizeCount=static_cast<uint32_t>(sizes.size());dp.pPoolSizes=sizes.data();VK(vkCreateDescriptorPool(device_,&dp,nullptr,&p->pool));
@@ -125,6 +135,7 @@ void recordMx(){
     const auto& p=*mxPipeline_;const VkDeviceSize zero=0;
     vkCmdBindPipeline(cmd_,VK_PIPELINE_BIND_POINT_GRAPHICS,p.pipeline);
     vkCmdBindDescriptorSets(cmd_,VK_PIPELINE_BIND_POINT_GRAPHICS,p.layout,0,1,&p.set,0,nullptr);
+    if(p.sceneLighting)vkCmdBindDescriptorSets(cmd_,VK_PIPELINE_BIND_POINT_GRAPHICS,p.layout,1,1,&descriptor_,0,nullptr);
     vkCmdBindVertexBuffers(cmd_,0,1,&mxVertices_.handle,&zero);vkCmdBindIndexBuffer(cmd_,mxIndices_.handle,0,VK_INDEX_TYPE_UINT32);
     vkCmdDrawIndexed(cmd_,static_cast<uint32_t>(mxIndexData_.size()),1,0,0,0);
 }
@@ -222,6 +233,7 @@ bool recordSceneMx(int32_t index){
     const auto& p=*instance.program;const VkDeviceSize zero=0;
     vkCmdBindPipeline(cmd_,VK_PIPELINE_BIND_POINT_GRAPHICS,p.pipeline);
     vkCmdBindDescriptorSets(cmd_,VK_PIPELINE_BIND_POINT_GRAPHICS,p.layout,0,1,&instance.set,0,nullptr);
+    if(p.sceneLighting)vkCmdBindDescriptorSets(cmd_,VK_PIPELINE_BIND_POINT_GRAPHICS,p.layout,1,1,&descriptor_,0,nullptr);
     vkCmdBindVertexBuffers(cmd_,0,1,&instance.vertices.handle,&zero);vkCmdBindIndexBuffer(cmd_,instance.indices.handle,0,VK_INDEX_TYPE_UINT32);
     vkCmdDrawIndexed(cmd_,instance.count,1,0,0,0);return true;
 }

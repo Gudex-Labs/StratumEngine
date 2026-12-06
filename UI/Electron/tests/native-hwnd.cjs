@@ -247,8 +247,9 @@ async function run(){
     const world=(command,args={})=>bridge.request('world',{command,args});
     const {randomUUID}=require('node:crypto');
     let previewProject;
-    if(vulkan){previewRoot=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'stratum-vk-material-'));previewProject=require('../desktop/projects.cjs').createProject(previewRoot,{name:'Vulkan Material QA',description:''});}
-    await world('new',{id:randomUUID(),project:previewProject?.id??randomUUID(),name:'Camera QA'});
+    previewRoot=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'stratum-material-'));
+    previewProject=require('../desktop/projects.cjs').createProject(previewRoot,{name:'Material QA',description:''});
+    await world('new',{id:randomUUID(),project:previewProject.id,name:'Camera QA'});
     const a=(await world('create',{name:'Left cube',primitive:'cube'})).affected;
     const b=(await world('create',{name:'Right cube',primitive:'cube'})).affected;
     await world('transform',{id:a,position:[-300,0,0]});
@@ -634,6 +635,49 @@ async function run(){
       diagnostic.materialXSceneQA.brushChange=regionDiff(greenBrush.shot,redBrush.shot,redBrush.regions[0]);
       console.log('PASS native MaterialX Vulkan World/Brush: mixed independent maps, projected pixels, live save, pipeline reuse, UV isolation and zero viewport readback',diagnostic.materialXSceneQA.mapChanges,diagnostic.materialXSceneQA.brushChange);
 
+    }
+    if(production){
+      const asset=(command,args={})=>bridge.request('assets',{command,args});
+      if(!vulkan)await asset('bind',{root:previewProject.root,project:previewProject.id});
+      await world('clear');
+      const material=await asset('createMaterialX',{folder:''});
+      const editable=await asset('materialxRead',{id:material.id});
+      const xml=`<materialx version="1.39"><standard_surface name="surface" type="surfaceshader">
+        <input name="base_color" type="color3" value="0.03, 0.48, 0.85"/>
+        <input name="specular" type="float" value="0"/>
+      </standard_surface><surfacematerial name="material" type="material"><input name="surfaceshader" type="surfaceshader" nodename="surface"/></surfacematerial></materialx>`;
+      await asset('materialxSave',{id:material.id,xml,expectedXml:editable.originalXml});
+      const receiver=await world('create',{name:'MaterialX shadow receiver',transform:{position:[100,0,-15],rotation:[0,0,0,1],scale:[1,1,1]},
+        components:{brush:{primitive:'box',size:[950,800,30],segments:12,operation:'add'}}});
+      await world('brushSurface',{id:receiver.affected,face:1,surface:{preset:'none',tint:[1,1,1],repeat:[1,1],offset:[0,0],rotation:0,materialAsset:material.id}});
+      const caster=await world('create',{name:'Shadow caster',primitive:'cube'});
+      await world('transform',{id:caster.affected,position:[80,-60,180],scale:[1.75,1.75,3]});
+      const options={mode:'lit',projection:'top',selection:[],focusRequest:2,previewLighting:true,sky:false,gameView:true};
+      async function photograph(size,label){
+        await requestCamera(label,{...options,shadowSize:size},c=>c.projection==='top'&&JSON.stringify(c.frame)===JSON.stringify(top.frame));
+        await delay(250);
+        const status=await bridge.request('hwndStatus');
+        assert.equal(status.stats.errors,0);assert.equal(status.stats.debugHigh,0);
+        assert.equal(status.stats.lighting.shadowSize,size);
+        if(vulkan)assert.equal(status.stats.materialXScene.failures,0);
+        return captureViewport(win,'-'+label);
+      }
+      const unshadowed=await photograph(0,'mx-csm-off');
+      const shadowed=await photograph(1024,'mx-csm-on');
+      const again=await photograph(0,'mx-csm-restored');
+      let shaded=0,unaffected=0,indirect=0;
+      for(let i=0;i<unshadowed.pixels.length;i+=4){
+        const b=unshadowed.pixels[i],g=unshadowed.pixels[i+1],r=unshadowed.pixels[i+2];
+        if(!(b>g+9&&g>r+20))continue;
+        if(g-shadowed.pixels[i+1]>15&&b-shadowed.pixels[i]>15){
+          shaded++;if(shadowed.pixels[i+1]>18)indirect++;
+        }
+        if(Math.abs(g-shadowed.pixels[i+1])<=2)unaffected++;
+      }
+      assert.ok(shaded>150&&unaffected>500&&indirect>.9*shaded,`Expected a local direct-light shadow and surviving ambient light. Shadow ${shaded}, ambient ${indirect}, lit ${unaffected}`);
+      assert.ok(sceneChange(unshadowed,again)<.005,'Disabling shadows must restore the receiver');
+      diagnostic.materialXCsmQA={shaded,unaffected,indirect};
+      console.log(`PASS ${ready.graphicsApi} cascaded shadow on a MaterialX receiver with indirect light preserved`,diagnostic.materialXCsmQA);
     }
     await bridge.close();
     assert.equal(bridge.child.exitCode,0);

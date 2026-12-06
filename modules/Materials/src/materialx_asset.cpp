@@ -1,4 +1,5 @@
 #include <stratum/materialx_asset.hpp>
+#include "materialx_shadows.hpp"
 #include <stratum/texture_reference.hpp>
 #include <MaterialXCore/Document.h>
 #include <MaterialXFormat/Util.h>
@@ -187,7 +188,9 @@ Json Library::generate(std::string_view xml) const {
         auto& options=context.getOptions();options.hwSpecularEnvironmentMethod=mx::SPECULAR_ENVIRONMENT_FIS;options.hwTransmissionRenderMethod=mx::TRANSMISSION_OPACITY;options.hwMaxActiveLightSources=1;options.hwSrgbEncodeOutput=false;options.emitColorTransforms=false;options.hwImplicitBitangents=false;
         mx::HwShaderGenerator::bindLightShader(*light,1,context);
         auto shader=generator->generate("stratum_materialx",mat,context);require(bool(shader),"MaterialX shader generation failed");
-        const auto& vs=shader->getSourceCode(mx::Stage::VERTEX);const auto& fs=shader->getSourceCode(mx::Stage::PIXEL);require(!vs.empty()&&!fs.empty()&&vs.size()+fs.size()<=400000,"MaterialX generated shader size exceeded");
+        const auto& vs=shader->getSourceCode(mx::Stage::VERTEX);auto fs=shader->getSourceCode(mx::Stage::PIXEL);
+        if(previewUnsupported.empty())addCascadeShadows(fs,backend!=0);
+        require(!vs.empty()&&!fs.empty()&&vs.size()+fs.size()<=400000,"MaterialX generated shader size exceeded");
         result[backend==0?"openGL":"vulkan"]={{"vertex",vs},{"fragment",fs},
             {"vertexInterface",stage_report(shader->getStage(mx::Stage::VERTEX),dataPorts)},
             {"fragmentInterface",stage_report(shader->getStage(mx::Stage::PIXEL),dataPorts)}};

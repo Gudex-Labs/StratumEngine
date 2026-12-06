@@ -11,6 +11,8 @@ In **Content Browser**, right-click the asset area and choose **Material** to cr
 
 The viewport's Sky control still governs the visible background. Stratum uses Studio lighting if a previously selected HDRI asset becomes unavailable, and resumes using the HDRI when the asset is restored.
 
+Enable **Preview Lighting** and select a shadow resolution in the viewport to see the scene's directional light cast shadows on MaterialX surfaces. HDRI lighting, reflections, and emission remain visible in shaded areas.
+
 ## Build a graph
 
 - Use **Add Node** and choose **Image Texture**. Select a project image on the node. Choose **Color (RGB)** for a diffuse map, **Color + Alpha (RGBA)** to separate channels, **Grayscale data** for a scalar map, or **Normal or vector data** for a normal map.

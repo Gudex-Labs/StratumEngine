@@ -145,7 +145,10 @@ StratumResult Device::mx_program(const StratumMxProgramDesc* d,StratumRenderHand
         if(name.empty()||name.size()>128||!std::ranges::all_of(name,[](char c){return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_';})||std::ranges::find(names,name)!=names.end())return STRATUM_INVALID;
         names.push_back(std::move(name));
     }
-    GLint units{};gl_.GetIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS,&units);if(d->texture_count>static_cast<uint32_t>(std::max(0,units)))return STRATUM_INVALID;
+    constexpr std::array shadowNames{"uShadowDepth","uShadowDepth2","uShadowDepth3"};
+    const uint32_t shadowSlots=fragment.find("stratumSunVisibility(")!=std::string::npos?3:0;
+    GLint units{};gl_.GetIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS,&units);
+    if(d->texture_count+shadowSlots>static_cast<uint32_t>(std::max(0,units)))return STRATUM_INVALID;
     Program p{link("MaterialX.vert","MaterialX.frag",&fragment,&vertex)};
     const auto id=p.name.id;
     constexpr std::array attribs{"i_position","i_normal","i_texcoord_0","i_color_0","i_tangent","i_bitangent"};
@@ -167,7 +170,11 @@ StratumResult Device::mx_program(const StratumMxProgramDesc* d,StratumRenderHand
         }
         switch(type){
         case GL_FLOAT:case GL_FLOAT_VEC2:case GL_FLOAT_VEC3:case GL_FLOAT_VEC4:case GL_INT:case GL_BOOL:case GL_FLOAT_MAT3:case GL_FLOAT_MAT4:break;
-        case GL_SAMPLER_2D:{const auto it=std::ranges::find(names,key);if(it==names.end()||size!=1)throw std::invalid_argument("Unbound MaterialX texture sampler");break;}
+        case GL_SAMPLER_2D:{
+            const bool shadow=shadowSlots&&std::ranges::find(shadowNames,key)!=shadowNames.end();
+            if((!shadow&&std::ranges::find(names,key)==names.end())||size!=1)throw std::invalid_argument("Unbound MaterialX texture sampler");
+            break;
+        }
         default:throw std::invalid_argument("Unsupported MaterialX uniform type");
         }
     }
@@ -176,6 +183,12 @@ StratumResult Device::mx_program(const StratumMxProgramDesc* d,StratumRenderHand
     p.mx_light_count=loc("u_numActiveLightSources");p.mx_light_type=loc("u_lightData[0].type");p.mx_light_direction=loc("u_lightData[0].direction");p.mx_light_color=loc("u_lightData[0].color");p.mx_light_intensity=loc("u_lightData[0].intensity");
     if(p.vp<0||p.model<0)throw std::invalid_argument("MaterialX world/camera contract missing");
     for(uint32_t i=0;i<d->texture_count;++i){const auto at=loc(names[i].c_str());if(at>=0)gl_.ProgramUniform1i(id,at,static_cast<GLint>(i));}
+    if(shadowSlots){
+        p.cascade_count=loc("uCascadeCount");p.cascade_vp=loc("uCascadeVP[0]");
+        p.cascade_params=loc("uCascadeParams[0]");p.shadow_forward=loc("uShadowForward");
+        for(uint32_t i=0;i<shadowSlots;++i)
+            gl_.ProgramUniform1i(id,loc(shadowNames[i]),static_cast<GLint>(d->texture_count+i));
+    }
     // MaterialX FIS environment uniforms, shared with the Vulkan reflection path.
     p.mx_env_matrix=loc("u_envMatrix");p.mx_env_mips=loc("u_envRadianceMips");
     p.mx_env_samples=loc("u_envRadianceSamples");p.mx_env_intensity=loc("u_envLightIntensity");

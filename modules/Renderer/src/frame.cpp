@@ -162,11 +162,20 @@ StratumResult Device::mx_draw(const StratumMxDraw* packet) {
     gl_.ProgramUniform1i(p,program->mx_env_samples,static_cast<GLint>(env.samples));
     gl_.ProgramUniform1f(p,program->mx_env_intensity,env.intensity);
     for(uint32_t i=0;i<packet->texture_count;++i)gl_.BindTextureUnit(i,textureNames[i]);
+    if(program->cascade_count>=0){
+        const auto cascades=lighting_info_.shadow_size?cascade_count_:0u;
+        gl_.ProgramUniform1i(p,program->cascade_count,static_cast<GLint>(cascades));
+        gl_.ProgramUniformMatrix4fv(p,program->cascade_vp,3,GL_FALSE,light_vps_.data());
+        gl_.ProgramUniform4fv(p,program->cascade_params,3,cascade_params_.data());
+        gl_.ProgramUniform3fv(p,program->shadow_forward,1,shadow_forward_.data());
+        for(uint32_t i=0;i<3;++i)gl_.BindTextureUnit(packet->texture_count+i,i<cascades?shadow_depths_[i].id:0);
+    }
     gl_.BindVertexArray(mesh->vao.id);gl_.Enable(GL_CULL_FACE);gl_.DepthMask(GL_TRUE);
     gl_.FrontFace(Determinant(LinearPart(model))<0?GL_CW:GL_CCW);gl_.PolygonMode(GL_FRONT_AND_BACK,GL_FILL);
     if(mesh->indices)gl_.DrawElements(mesh->primitive,mesh->count,GL_UNSIGNED_INT,nullptr);
     else gl_.DrawArrays(mesh->primitive,0,mesh->count);
     for(uint32_t i=0;i<packet->texture_count;++i)gl_.BindTextureUnit(i,0);
+    if(program->cascade_count>=0)for(uint32_t i=0;i<3;++i)gl_.BindTextureUnit(packet->texture_count+i,0);
     ++stats_.draws;stats_.triangles+=static_cast<uint32_t>(mesh->count/3);
     return check("Draw MaterialX ShaderGen")?STRATUM_OK:STRATUM_FAILED;
 }
